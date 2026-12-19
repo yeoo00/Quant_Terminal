@@ -19,7 +19,7 @@ from quant_engine import compute_dashboard_payload  # noqa: E402
 
 
 def generate_icons(icons_dir: Path) -> None:
-    """Generate crisp dark-theme candlestick icons with adaptive-icon safe-zone margin."""
+    """Generate crisp Android/HarmonyOS & PWA launcher icons from mobile/app_icon.png (with programmatic fallback)."""
     icons_dir.mkdir(parents=True, exist_ok=True)
     try:
         from PIL import Image, ImageDraw
@@ -28,23 +28,35 @@ def generate_icons(icons_dir: Path) -> None:
         return
 
     sizes = [48, 72, 96, 144, 192, 512]
+    src_icon = ROOT / "mobile" / "app_icon.png"
+    if src_icon.exists():
+        try:
+            base = Image.open(src_icon).convert("RGBA")
+            resample = getattr(Image, "Resampling", Image).LANCZOS
+            for sz in sizes:
+                resized = base.resize((sz, sz), resample)
+                resized.save(icons_dir / f"icon-{sz}.png", format="PNG", optimize=True)
+            print(f"      Generated {len(sizes)} icons from {src_icon.name}")
+            return
+        except Exception as exc:
+            print(f"[WARN] Failed to load {src_icon.name} ({exc}); falling back to vector icon.")
+
     for sz in sizes:
         img = Image.new("RGBA", (sz, sz), (11, 14, 20, 255))
         draw = ImageDraw.Draw(img)
-        # Keep key artwork within inner 66% safe zone so HarmonyOS squircle/circle masks never clip it
         margin = int(sz * 0.17)
         draw.rounded_rectangle(
             [margin // 2, margin // 2, sz - margin // 2, sz - margin // 2],
             radius=int(sz * 0.18),
             fill=(19, 23, 34, 255),
-            outline=(59, 130, 246, 220),
+            outline=(232, 184, 75, 230),
             width=max(2, sz // 48),
         )
         bars = [
-            (0.28, 0.70, 0.52, 0.44, 0.76, (38, 166, 154, 255)),
-            (0.43, 0.62, 0.42, 0.34, 0.70, (239, 83, 80, 255)),
-            (0.57, 0.54, 0.36, 0.28, 0.62, (239, 83, 80, 255)),
-            (0.72, 0.46, 0.26, 0.22, 0.54, (245, 158, 11, 255)),
+            (0.28, 0.70, 0.52, 0.44, 0.76, (20, 184, 129, 255)),
+            (0.43, 0.62, 0.42, 0.34, 0.70, (242, 73, 87, 255)),
+            (0.57, 0.54, 0.36, 0.28, 0.62, (242, 73, 87, 255)),
+            (0.72, 0.46, 0.26, 0.22, 0.54, (232, 184, 75, 255)),
         ]
         bw = max(3, int(sz * 0.085))
         ww = max(1, sz // 36)
@@ -87,7 +99,7 @@ def build_web(
     }
     (out_dir / "data" / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print("[2/3] Building Eastmoney-style native mobile UI (mobile/index_mobile.html)...")
+    print("[2/3] Building Eastmoney Pro native mobile UI (mobile/index_mobile.html)...")
     html = (ROOT / "mobile" / "index_mobile.html").read_text(encoding="utf-8")
     cfg_obj = {
         "buildTime": build_time,
