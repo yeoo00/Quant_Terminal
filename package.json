@@ -1,0 +1,19 @@
+{
+  "name": "quant-terminal-mobile",
+  "version": "5.4.0",
+  "description": "跨市场量化决策终端 v5.4 (Android & HarmonyOS 兼容版)",
+  "private": true,
+  "scripts": {
+    "build:web": "python3 scripts/build_mobile_web.py",
+    "cap:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/app": "^6.0.1",
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/status-bar": "^6.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}

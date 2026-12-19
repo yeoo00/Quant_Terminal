@@ -1,0 +1,22 @@
+{
+  "appId": "com.quantterminal.v54",
+  "appName": "量化决策终端 v5.4",
+  "webDir": "www",
+  "backgroundColor": "#0b0e14",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0b0e14",
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#0b0e14",
+      "overlaysWebView": false
+    }
+  }
+}
