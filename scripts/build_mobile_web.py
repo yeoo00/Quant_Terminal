@@ -87,35 +87,22 @@ def build_web(
     }
     (out_dir / "data" / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print("[2/3] Injecting mobile / HarmonyOS adapter into index.html...")
-    html = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-
-    html = html.replace(
-        'content="width=device-width, initial-scale=1.0"',
-        'content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"',
-    )
-
+    print("[2/3] Building Eastmoney-style native mobile UI (mobile/index_mobile.html)...")
+    html = (ROOT / "mobile" / "index_mobile.html").read_text(encoding="utf-8")
     cfg_obj = {
         "buildTime": build_time,
         "defaultPagesUrl": pages_url,
         "defaultRepo": repo,
         "defaultBranch": branch,
     }
-    inject_head = (
-        '\n<meta name="theme-color" content="#0b0e14" />\n'
-        '<meta name="mobile-web-app-capable" content="yes" />\n'
-        '<link rel="manifest" href="./manifest.json" />\n'
-        '<link rel="stylesheet" href="./mobile_style.css" />\n'
-        f'<script>window.__QT_MOBILE_CONFIG__ = {json.dumps(cfg_obj, ensure_ascii=False)};</script>\n'
-        '<script src="./mobile_adapter.js"></script>\n'
-    )
+    inject_cfg = f'\n<script>window.__QT_MOBILE_CONFIG__ = {json.dumps(cfg_obj, ensure_ascii=False)};</script>\n'
     if "</head>" in html:
-        html = html.replace("</head>", inject_head + "</head>", 1)
+        html = html.replace("</head>", inject_cfg + "</head>", 1)
     else:
-        html = inject_head + html
+        html = inject_cfg + html
 
     (out_dir / "index.html").write_text(html, encoding="utf-8")
-    for fn in ["mobile_style.css", "mobile_adapter.js", "manifest.json", "sw.js"]:
+    for fn in ["manifest.json", "sw.js"]:
         shutil.copy2(ROOT / "mobile" / fn, out_dir / fn)
 
     print("[3/3] Generating Android & PWA launcher icons...")
