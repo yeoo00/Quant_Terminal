@@ -2,10 +2,10 @@ name: Sync Market Data & Deploy PWA (HarmonyOS NEXT + Cloud Sync)
 
 on:
   schedule:
-    # 周一至周五 16:15 北京时间 (A股收盘后)
-    - cron: '15 8 * * 1-5'
-    # 周二至周六 06:30 北京时间 (美股/黄金/原油收盘后)
-    - cron: '30 22 * * 1-5'
+    # 周一至周五 18:45 北京时间 (A股/12行业/恒生/FDR007/CN10Y/股债利差全齐)
+    - cron: '45 10 * * 1-5'
+    # 周一至周六 09:00 北京时间 (美股/大宗/FRED海外指标 + 08:30沪市两融余额全齐)
+    - cron: '0 1 * * 1-6'
   workflow_dispatch:
     inputs:
       mode:
