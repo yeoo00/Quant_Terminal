@@ -24,7 +24,18 @@ from quant_engine import compute_dashboard_payload
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
 UI_FILE = ROOT / "ui" / "index.html"
+MOBILE_DIR = ROOT / "mobile"
 DRAWINGS_FILE = DATA_DIR / "drawings.json"
+
+_MIME_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".woff2": "font/woff2",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+}
 
 _LOCK = threading.Lock()
 _UPDATE_LOCK = threading.Lock()
@@ -81,6 +92,27 @@ class TerminalHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(html)
             return
+
+        if path in ("/mobile", "/mobile/"):
+            html = (MOBILE_DIR / "index_mobile.html").read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            self.wfile.write(html)
+            return
+
+        if path.startswith("/mobile/"):
+            rel = path[len("/mobile/"):].lstrip("/")
+            target = (MOBILE_DIR / rel).resolve()
+            if MOBILE_DIR.resolve() in target.parents and target.is_file():
+                data = target.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", _MIME_TYPES.get(target.suffix.lower(), "application/octet-stream"))
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
 
         if path == "/api/dashboard":
             try:

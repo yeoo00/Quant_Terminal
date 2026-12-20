@@ -1,10 +1,24 @@
-const CACHE_NAME = "quant-terminal-v54-shell-v2";
+const CACHE_NAME = "quant-terminal-v55-sci-v1";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
-  "./mobile_style.css",
-  "./mobile_adapter.js",
-  "./manifest.json"
+  "./manifest.json",
+  "./styles/tokens.css",
+  "./styles/app.css",
+  "./js/storage_sync.js",
+  "./js/data_engine.js",
+  "./js/chart_engine.js",
+  "./js/gestures.js",
+  "./js/satellite.js",
+  "./js/app.js",
+  "./fonts/ibm-plex-sans-400.woff2",
+  "./fonts/ibm-plex-sans-500.woff2",
+  "./fonts/ibm-plex-sans-600.woff2",
+  "./fonts/ibm-plex-sans-700.woff2",
+  "./fonts/ibm-plex-mono-400.woff2",
+  "./fonts/ibm-plex-mono-500.woff2",
+  "./fonts/ibm-plex-mono-600.woff2",
+  "./fonts/ibm-plex-mono-700.woff2",
 ];
 
 self.addEventListener("install", (event) => {

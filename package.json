@@ -1,7 +1,7 @@
 {
   "name": "quant-terminal-mobile",
-  "version": "5.4.0",
-  "description": "跨市场量化决策终端 v5.4 (Android & HarmonyOS 兼容版)",
+  "version": "5.5.0",
+  "description": "跨市场量化决策终端 Pro v5.5 (Android & HarmonyOS 科研字体 × 东财交互版)",
   "private": true,
   "scripts": {
     "build:web": "python3 scripts/build_mobile_web.py",

@@ -21,14 +21,18 @@ from quant_engine import compute_dashboard_payload  # noqa: E402
 def generate_icons(icons_dir: Path) -> None:
     """Generate crisp Android/HarmonyOS & PWA launcher icons from mobile/app_icon.png (with programmatic fallback)."""
     icons_dir.mkdir(parents=True, exist_ok=True)
+    sizes = [48, 72, 96, 144, 192, 512]
+    src_icon = ROOT / "mobile" / "app_icon.png"
     try:
         from PIL import Image, ImageDraw
     except ImportError:
-        print("[WARN] Pillow not installed; skipping PNG icon generation.")
+        if src_icon.exists():
+            for sz in sizes:
+                shutil.copy2(src_icon, icons_dir / f"icon-{sz}.png")
+            print(f"      Pillow not installed; copied {src_icon.name} as fallback icons.")
+        else:
+            print("[WARN] Pillow not installed; skipping PNG icon generation.")
         return
-
-    sizes = [48, 72, 96, 144, 192, 512]
-    src_icon = ROOT / "mobile" / "app_icon.png"
     if src_icon.exists():
         try:
             base = Image.open(src_icon).convert("RGBA")
@@ -99,8 +103,9 @@ def build_web(
     }
     (out_dir / "data" / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print("[2/3] Building Eastmoney Pro native mobile UI (mobile/index_mobile.html)...")
-    html = (ROOT / "mobile" / "index_mobile.html").read_text(encoding="utf-8")
+    print("[2/3] Building Quant Terminal Pro v5.5 modular mobile UI (mobile/)...")
+    mobile_dir = ROOT / "mobile"
+    html = (mobile_dir / "index_mobile.html").read_text(encoding="utf-8")
     cfg_obj = {
         "buildTime": build_time,
         "defaultPagesUrl": pages_url,
@@ -115,7 +120,11 @@ def build_web(
 
     (out_dir / "index.html").write_text(html, encoding="utf-8")
     for fn in ["manifest.json", "sw.js"]:
-        shutil.copy2(ROOT / "mobile" / fn, out_dir / fn)
+        shutil.copy2(mobile_dir / fn, out_dir / fn)
+    for sub in ["styles", "js", "fonts"]:
+        src_sub = mobile_dir / sub
+        if src_sub.exists():
+            shutil.copytree(src_sub, out_dir / sub, dirs_exist_ok=True)
 
     print("[3/3] Generating Android & PWA launcher icons...")
     generate_icons(out_dir / "icons")

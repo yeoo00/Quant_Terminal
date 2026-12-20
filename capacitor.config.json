@@ -1,8 +1,8 @@
 {
   "appId": "com.quantterminal.v54",
-  "appName": "量化决策终端 v5.4",
+  "appName": "量化决策终端 Pro",
   "webDir": "www",
-  "backgroundColor": "#0b0e14",
+  "backgroundColor": "#080b11",
   "server": {
     "androidScheme": "https",
     "cleartext": true
