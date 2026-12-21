@@ -543,7 +543,7 @@
     const s = E.resolveEngineSlice(DATA, curAsset, pref);
     const idx = getActiveIdx(a);
     renderActionRadar(a, s, idx);
-    renderFactorsTab(a, idx);
+    renderFactorsTab(a, s, idx);
     renderBacktestTab(s.bt);
     renderGuidanceTab(a);
   }
@@ -704,8 +704,8 @@
     `;
   }
 
-  /* Scientific Small-Multiples Macro Factors (Synced with Locked Crosshair Date!) */
-  function renderFactorsTab(a, idx) {
+  /* Scientific Small-Multiples Macro Factors with Individual & Reference Scores (Synced with Locked Date!) */
+  function renderFactorsTab(a, s, idx) {
     const el = document.getElementById("seg-factors");
     const obs = a.observables || [];
     if (!obs.length) {
@@ -714,22 +714,72 @@
     }
 
     const isPinned = chartState.market.crossLocked;
+    let mainSum = 0, mainValid = 0, mainOk = 0, mainTotal = 0;
+    let auxSum = 0, auxValid = 0, auxOk = 0, auxTotal = 0;
+
+    const scored = obs.map((o, i) => {
+      const info = E.getObservableScore(o, s.engKey, idx, isPinned);
+      if (o.aux_only) {
+        auxTotal++;
+        if (info.okVal === 1) auxOk++;
+        if (info.score != null && isFinite(info.score)) { auxSum += info.score; auxValid++; }
+      } else {
+        mainTotal++;
+        if (info.okVal === 1) mainOk++;
+        if (info.score != null && isFinite(info.score)) { mainSum += info.score; mainValid++; }
+      }
+      return { o, i, ...info };
+    });
+
+    const mainAvg = mainValid ? (mainSum / mainValid) : null;
+    const auxAvg = auxValid ? (auxSum / auxValid) : null;
+    const scoreTone = (sc) => sc == null ? "muted" : (sc >= s.enter ? "up" : (sc <= s.exit ? "down" : "warn"));
+    const scoreBg = (sc, isAux) => {
+      if (sc == null) return "var(--surface-2)";
+      if (sc >= s.enter) return "var(--up-soft)";
+      if (sc <= s.exit) return "var(--down-soft)";
+      return isAux ? "var(--purple-soft)" : "var(--gold-soft)";
+    };
+    const scoreColorVar = (sc) => sc == null ? "var(--sub)" : (sc >= s.enter ? "var(--up)" : (sc <= s.exit ? "var(--down)" : "var(--gold)"));
+
+    const summaryHtml = `
+      <div class="fac-summary-grid" style="${auxTotal === 0 ? "grid-template-columns:1fr;" : ""}">
+        <div class="fac-sum-card">
+          <div>
+            <div class="fac-sum-k">核心正交均分${isPinned ? " [定格]" : ""}</div>
+            <div class="fac-sum-sub mono">${mainOk}/${mainTotal} 达标 · 计入主仓</div>
+          </div>
+          <div class="fac-sum-v num ${scoreTone(mainAvg)}">${mainAvg != null ? mainAvg.toFixed(1) : "—"}</div>
+        </div>
+        ${auxTotal > 0 ? `
+        <div class="fac-sum-card aux">
+          <div>
+            <div class="fac-sum-k" style="color:var(--purple);">辅盘参考均分</div>
+            <div class="fac-sum-sub mono">${auxOk}/${auxTotal} 符合 · 仅参考不改仓</div>
+          </div>
+          <div class="fac-sum-v num ${scoreTone(auxAvg)}">${auxAvg != null ? auxAvg.toFixed(1) : "—"}</div>
+        </div>` : ""}
+      </div>
+    `;
+
     let auxSepRendered = false;
-    el.innerHTML = obs.map((o, i) => {
+    const cardsHtml = scored.map(({ o, i, score, okVal }) => {
       let sep = "";
       if (o.aux_only && !auxSepRendered) {
         auxSepRendered = true;
-        sep = `<div class="fac-sep">辅助盘面监测指标（不计入主分，仅作辅助验证）</div>`;
+        sep = `<div class="fac-sep"><span>辅盘参考观测点（独立计算参考分 · 不改主策略仓位）</span><span class="mono">均 ${auxAvg != null ? auxAvg.toFixed(1) : "—"}</span></div>`;
       }
       const valAtIdx = (isPinned && o.series && o.series[idx] != null) ? o.series[idx] : o.latest;
-      const okAtIdx = (isPinned && o.ok_series && o.ok_series[idx] != null) ? o.ok_series[idx] : o.ok;
       const valStr = valAtIdx != null ? (Number(valAtIdx).toFixed(2) + (o.unit || "")) : "—";
       const chgStr = o.chg20 != null ? E.fmtSigned(Number(o.chg20), 2) : "—";
       const srcCls = o.aux_only ? "src-aux" : (o.source === "国内" ? "src-cn" : "src-us");
       const srcTxt = o.aux_only ? "参" : (o.source === "国内" ? "内" : "外");
       const statusBadge = o.aux_only
-        ? `<span class="micro-tag info">辅助</span>`
-        : (okAtIdx ? `<span class="micro-tag danger">看多达标</span>` : `<span class="micro-tag ok">偏空未达</span>`);
+        ? (okVal === 1 ? `<span class="micro-tag info">参考符合</span>` : `<span class="micro-tag" style="background:var(--surface-2);color:var(--sub);">参考观望</span>`)
+        : (okVal === 1 ? `<span class="micro-tag danger">看多达标</span>` : `<span class="micro-tag ok">偏空未达</span>`);
+      const scNum = score != null ? Math.round(score) : null;
+      const scCol = scoreColorVar(scNum);
+      const scPillTxt = scNum != null ? (o.aux_only ? `参 ${scNum}` : `${scNum}分`) : "—";
 
       return `${sep}
         <div class="fac-card ${o.aux_only ? "aux" : ""}" onclick="QTApp.openFactorSheet(${i})">
@@ -746,27 +796,36 @@
             </div>
           </div>
           <div class="fac-right">
-            <div class="fac-val num">${valStr}</div>
+            <div class="fac-right-top">
+              <span class="fac-val num">${valStr}</span>
+              <span class="fac-score-pill mono" style="background:${scoreBg(scNum, o.aux_only)};color:${scCol};">${scPillTxt}</span>
+            </div>
+            <div class="fac-score-bar">
+              <div class="fac-score-fill" style="width:${scNum != null ? Math.max(0, Math.min(100, scNum)) : 0}%;background:${scCol};"></div>
+              <span class="sc-ruler-tick" style="left:45%;"></span>
+              <span class="sc-ruler-tick" style="left:55%;"></span>
+            </div>
             <canvas class="fac-spark" id="facSpark_${i}"></canvas>
           </div>
         </div>
       `;
     }).join("");
 
+    el.innerHTML = summaryHtml + cardsHtml;
+
     // Render embedded small-multiple sparklines with threshold lines
     requestAnimationFrame(() => {
       const T = C.getTheme();
-      obs.forEach((o, i) => {
+      scored.forEach(({ o, i, okVal }) => {
         const c = document.getElementById("facSpark_" + i);
         if (!c || !o.series) return;
         const endI = isPinned ? Math.min(o.series.length - 1, idx) : o.series.length - 1;
         const slice = o.series.slice(Math.max(0, endI - 120), endI + 1);
-        const ok = (isPinned && o.ok_series && o.ok_series[idx] != null) ? o.ok_series[idx] : o.ok;
         C.drawSparkline(c, slice, {
-          w: 72,
-          h: 24,
+          w: 82,
+          h: 22,
           threshold: o.threshold_num,
-          color: o.aux_only ? T.purple : (ok ? T.up : T.down),
+          color: o.aux_only ? T.purple : (okVal === 1 ? T.up : T.down),
           endDot: true,
           lw: 1.35,
         });
@@ -1070,6 +1129,7 @@
     const stopv = (s.stopPx && (s.pos[ci] || 0) > 0) ? s.stopPx[ci] : null;
     const rsiv = a.rsi14 ? a.rsi14[ci] : null, biasv = a.bias20 ? a.bias20[ci] : null;
     const facs = (a.observables || []).filter((o) => !o.aux_only).slice(0, 8);
+    const auxFacs = (a.observables || []).filter((o) => o.aux_only).slice(0, 4);
     document.getElementById("fsSidebar").innerHTML = `
       <div style="color:var(--accent);font-weight:700;margin-bottom:4px;">当日盘口指标</div>
       <div class="fs-kv"><span class="muted">MA20</span><b class="mono">${E.fmtPrice(ma20v)}</b></div>
@@ -1078,11 +1138,19 @@
       <div class="fs-kv"><span class="muted">RSI(14)</span><b class="mono">${rsiv != null ? rsiv.toFixed(1) : "—"}</b></div>
       <div class="fs-kv"><span class="muted">BIAS20</span><b class="mono">${biasv != null ? biasv.toFixed(1) + "%" : "—"}</b></div>
       <div class="fs-kv"><span class="muted">策略回撤</span><b class="mono down">${(derived.ddStrat[ci] || 0).toFixed(1)}%</b></div>
-      <div style="color:var(--accent);font-weight:700;margin:9px 0 4px;">核心正交因子</div>
+      <div style="color:var(--accent);font-weight:700;margin:9px 0 4px;">核心正交分</div>
       ${facs.map((o) => {
-        const ok = o.ok_series ? o.ok_series[ci] : o.ok;
-        return `<div class="fs-kv"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:118px;">${o.name.slice(0, 9)}</span><b class="${ok ? "up" : "down"}">${ok ? "多" : "空"}</b></div>`;
+        const info = E.getObservableScore(o, s.engKey, ci, st.crossLocked);
+        const sc = info.score;
+        const cls = sc == null ? "muted" : (sc >= s.enter ? "up" : (sc <= s.exit ? "down" : "warn"));
+        return `<div class="fs-kv"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:118px;">${o.name.slice(0, 9)}</span><b class="mono ${cls}">${sc != null ? Math.round(sc) : "—"}</b></div>`;
       }).join("")}
+      ${auxFacs.length ? `<div style="color:var(--purple);font-weight:700;margin:9px 0 4px;">辅盘参考分</div>` + auxFacs.map((o) => {
+        const info = E.getObservableScore(o, s.engKey, ci, st.crossLocked);
+        const sc = info.score;
+        const cls = sc == null ? "muted" : (sc >= s.enter ? "up" : (sc <= s.exit ? "down" : "warn"));
+        return `<div class="fs-kv"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:118px;">${o.name.slice(0, 9)}</span><b class="mono ${cls}">${sc != null ? Math.round(sc) : "—"}</b></div>`;
+      }).join("") : ""}
     `;
   }
 
@@ -1249,15 +1317,24 @@
 
   function openFactorSheet(facIdx) {
     const a = DATA.assets[curAsset];
+    const s = E.resolveEngineSlice(DATA, curAsset, getPref(curAsset));
     const o = (a.observables || [])[facIdx];
     if (!o) return;
     const activeI = getActiveIdx(a);
-    const val = (chartState.market.crossLocked && o.series && o.series[activeI] != null) ? o.series[activeI] : o.latest;
+    const isPinned = chartState.market.crossLocked;
+    const val = (isPinned && o.series && o.series[activeI] != null) ? o.series[activeI] : o.latest;
+    const info = E.getObservableScore(o, s.engKey, activeI, isPinned);
+    const sc = info.score;
+    const scCls = sc == null ? "muted" : (sc >= s.enter ? "up" : (sc <= s.exit ? "down" : "warn"));
     const html = `
-      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;">
-        <span class="num accent" style="font-size:22px;font-weight:700;">${val != null ? Number(val).toFixed(2) + (o.unit || "") : "—"}</span>
-        <span class="mono muted" style="font-size:11px;">门槛 ${o.threshold_text || "-"} · ${o.data_date || ""}</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:baseline;gap:10px;">
+          <span class="num accent" style="font-size:22px;font-weight:700;">${val != null ? Number(val).toFixed(2) + (o.unit || "") : "—"}</span>
+          <span class="num ${scCls}" style="font-size:15px;font-weight:700;">${o.aux_only ? "参考分 " : "得分 "}${sc != null ? Math.round(sc) : "—"}</span>
+        </div>
+        <span class="mono muted" style="font-size:10.5px;">Rank756 ${info.r756 ?? "-"} · Soft ${info.soft ?? "-"}</span>
       </div>
+      <div class="mono muted" style="font-size:11px;margin-bottom:8px;">门槛 ${o.threshold_text || "-"} · 更新至 ${o.data_date || "-"}${o.aux_only ? " · 仅辅盘参考不改仓" : ""}</div>
       <canvas id="factorDetailCanvas" style="width:100%;height:155px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;display:block;"></canvas>
       <div style="font-size:12px;line-height:1.62;color:var(--text-2);">${o.desc || "暂无详细释义。"}</div>
     `;

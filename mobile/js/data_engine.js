@@ -139,6 +139,32 @@
     return { days, delta };
   }
 
+  function getObservableScore(o, engKey, idx, isPinned) {
+    const okVal = (isPinned && Array.isArray(o.ok_series))
+      ? o.ok_series[idx]
+      : (o.ok ? 1 : 0);
+    const r756 = Array.isArray(o.rank756_series) ? o.rank756_series[idx] : null;
+    const soft = Array.isArray(o.soft_series) ? o.soft_series[idx] : null;
+    const r504 = Array.isArray(o.rank_series) ? o.rank_series[idx] : null;
+    let score = null;
+    if (engKey === "consensus" || engKey === "vote23") {
+      const vals = [r756, soft, okVal === 1 ? 100 : (okVal === 0 ? 0 : null)].filter((x) => x != null && isFinite(x));
+      score = vals.length ? Math.round(vals.reduce((acc, x) => acc + x, 0) / vals.length) : null;
+    } else if (engKey === "soft") {
+      score = soft;
+    } else if (engKey === "rank504") {
+      score = r504;
+    } else if (engKey === "binary") {
+      score = o.aux_only
+        ? (r756 != null ? r756 : (okVal === 1 ? 100 : (okVal === 0 ? 0 : null)))
+        : (okVal === 1 ? 100 : (okVal === 0 ? 0 : null));
+    } else {
+      score = r756;
+    }
+    if (score == null && r756 != null) score = r756;
+    return { score, okVal, r756, soft };
+  }
+
   /* ==================== Exact Desktop Parity: Waves & Position Changes ==================== */
   const _waveCache = new Map();
 
@@ -430,6 +456,7 @@
     resolveEngineSlice,
     parseHoldings,
     getConsecScoreDrop,
+    getObservableScore,
     analyzeWavesAndChanges,
     computeRangeStats,
     getDerivedIndicators,

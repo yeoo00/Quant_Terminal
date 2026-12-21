@@ -1715,6 +1715,7 @@ function renderObsTable() {
   }
 
   let okCnt = 0, mainTotal = 0, validCnt = 0, sumStrength = 0;
+  let auxOkCnt = 0, auxTotal = 0, auxValidCnt = 0, auxSumStrength = 0;
   let rowsData = a.observables.map((o, origIdx) => {
     const isAux = Boolean(o.aux_only);
     const v = isPinned ? o.series[idx] : o.latest;
@@ -1735,10 +1736,15 @@ function renderObsTable() {
     } else if ((curEngine === "rank756" || curEngine === "tiered" || curEngine === "smart") && Array.isArray(o.rank756_series)) strength = o.rank756_series[idx];
     else if (curEngine === "rank504" && Array.isArray(o.rank_series)) strength = o.rank_series[idx];
     else if (curEngine === "soft" && Array.isArray(o.soft_series)) strength = o.soft_series[idx];
+    else if (isAux && Array.isArray(o.rank756_series)) strength = o.rank756_series[idx];
     if (!isAux) {
       mainTotal++;
       if (okVal === 1) okCnt++;
       if (strength !== null && strength !== undefined) { validCnt++; sumStrength += strength; }
+    } else {
+      auxTotal++;
+      if (okVal === 1) auxOkCnt++;
+      if (strength !== null && strength !== undefined) { auxValidCnt++; auxSumStrength += strength; }
     }
     return { o, origIdx, isAux, v, c20, okVal, strength, holdW };
   });
@@ -1767,9 +1773,10 @@ function renderObsTable() {
   rowsData.forEach(({ o, origIdx, isAux, v, c20, okVal, strength, holdW }, dispRank) => {
     if (isAux && !auxHeaderAdded) {
       auxHeaderAdded = true;
+      const auxAvgTxt = auxValidCnt ? (auxSumStrength / auxValidCnt).toFixed(1) : "-";
       const sepTr = document.createElement("tr");
       sepTr.className = "obs-sep-row";
-      sepTr.innerHTML = `<td colspan="6">🧭 辅盘参考（不计分 · 悬停行查看人工用法与更新状态，点击看趋势图）</td>`;
+      sepTr.innerHTML = `<td colspan="6">🧭 辅盘参考（参考均分 <b style="color:#f5d0fe;">${auxAvgTxt}</b> · ${auxOkCnt}/${auxTotal} 符合 · 不计入主策略仓位）</td>`;
       tb.appendChild(sepTr);
     }
     const tr = document.createElement("tr");
@@ -1790,9 +1797,14 @@ function renderObsTable() {
       : o.threshold_text;
     let lampHtml = '<span style="color:#64748b">-</span>';
     if (isAux) {
-      lampHtml = okVal === 1
-        ? '<span class="pill" style="background:rgba(168,85,247,0.22);color:#e9d5ff;border:1px solid rgba(192,132,252,0.5);">符合</span>'
-        : '<span class="pill" style="background:rgba(71,85,105,0.22);color:#94a3b8;border:1px solid rgba(100,116,139,0.35);">观望</span>';
+      if (strength !== null && strength !== undefined) {
+        const col = strength >= eng.enter ? "#e879f9" : (strength < eng.exit ? "#64748b" : "#c084fc");
+        lampHtml = `<div class="str-wrap" title="辅盘参考分（不计入主策略仓位）"><span class="str-bar"><span class="str-fill" style="width:${strength}%;background:${col};"></span></span><span class="mono" style="color:${col};font-weight:700;min-width:20px;text-align:right;">${strength}</span></div>`;
+      } else {
+        lampHtml = okVal === 1
+          ? '<span class="pill" style="background:rgba(168,85,247,0.22);color:#e9d5ff;border:1px solid rgba(192,132,252,0.5);">符合</span>'
+          : '<span class="pill" style="background:rgba(71,85,105,0.22);color:#94a3b8;border:1px solid rgba(100,116,139,0.35);">观望</span>';
+      }
     } else if (!isRot && curEngine === "binary") {
       if (okVal !== null && okVal !== undefined) {
         lampHtml = okVal === 1 ? '<span class="up">✔</span>' : '<span class="down">✘</span>';
