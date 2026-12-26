@@ -1,0 +1,24 @@
+{
+  "name": "跨市场量化决策终端 Pro v5.5",
+  "short_name": "量化终端",
+  "description": "4大类宏观资产 + 组合总控 + 中美行业轮动量化决策终端（科研字体 × 东财交互版）",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#080b11",
+  "theme_color": "#080b11",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

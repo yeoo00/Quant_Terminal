@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-color-mode="cn">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#080b11" id="metaThemeColor" />
+<meta name="mobile-web-app-capable" content="yes" />
+<title>量化决策终端 Pro v5.5</title>
+<link rel="manifest" href="./manifest.json" />
+<link rel="stylesheet" href="./styles/tokens.css" />
+<link rel="stylesheet" href="./styles/app.css" />
+
+<script>window.__QT_MOBILE_CONFIG__ = {"buildTime": "2026-12-26T06:54:52Z", "defaultPagesUrl": "https://yeoo00.github.io/Quant_Terminal", "defaultRepo": "yeoo00/Quant_Terminal", "defaultBranch": "gh-pages"};</script>
+</head>
+<body>
+
+<div id="loadingMask">
+  <div class="spinner"></div>
+  <div style="font-size:12.5px;color:var(--sub);font-weight:500;">正在初始化跨市场量化终端 v5.5...</div>
+</div>
+
+<div class="app-shell">
+  <!-- Global Header (Home / Satellite / Portfolio) -->
+  <header class="app-header">
+    <div class="hdr-left">
+      <img class="hdr-logo" src="./icons/icon-96.png" alt="Logo" onerror="this.style.display='none'" />
+      <div class="hdr-brand-wrap">
+        <div class="hdr-title">量化决策终端 <span class="hdr-ver mono">v5.5</span></div>
+        <div class="hdr-sub mono" id="hdrDate">数据加载中...</div>
+      </div>
+    </div>
+    <div class="hdr-right">
+      <span class="fresh-dot ok" id="freshDot" title="数据新鲜度"></span>
+      <button class="icon-btn" id="btnSync" onclick="QTApp.syncData()" title="同步最新行情">
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.36L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.36L21 8"/><path d="M21 3v5h-5"/><path d="M3 21v-5h5"/></svg>
+        <span>同步</span>
+      </button>
+      <button class="icon-btn" id="btnTheme" onclick="QTApp.toggleTheme()" title="切换暗夜/科研浅色主题">
+        <svg class="ic ic-sm" id="themeIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+      </button>
+      <button class="icon-btn" onclick="QTApp.openSettingsSheet()" title="数据源与显示设置">
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Compact Market Sub-Header (Replaces Global Header on Market Tab to maximize Chart Space) -->
+  <header class="mkt-header" id="mktHeader">
+    <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+      <button class="icon-btn" style="padding:0;width:30px;" onclick="QTApp.switchTab('home')" title="返回自选">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <button class="asset-switcher" onclick="QTApp.openAssetPicker()">
+        <div style="text-align:left;min-width:0;">
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span class="as-name" id="mktTitleName">A股 510300</span>
+            <span class="mkt-hdr-mini-px num" id="mktMiniPx"></span>
+          </div>
+          <div class="as-code mono" id="mktTitleCode">510300.SH</div>
+        </div>
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+      <button class="icon-btn" id="btnStrategyCfg" onclick="QTApp.openStrategySheet()" title="策略引擎与风控开关">
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+        <span>策略</span>
+        <span class="badge-cnt mono" id="stratBadgeCnt">1</span>
+      </button>
+      <button class="icon-btn" id="btnDrawToggle" onclick="QTApp.toggleDrawBar()" title="画线、区间统计与日期跳转">
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      </button>
+      <button class="icon-btn" onclick="QTApp.openFullscreen()" title="横屏全屏看盘">
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+      </button>
+      <button class="icon-btn" onclick="QTApp.openHelpSheet()" title="术语与手势指南">
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="app-body" id="appBody">
+    <!-- ==================== PAGE 1: HOME (Eastmoney Watchlist + Webull Sparklines) ==================== -->
+    <section class="page active" id="page-home">
+      <div id="homeAlertSlot"></div>
+      <div class="hero-card" id="homePortfolioHero" onclick="QTApp.switchTab('portfolio')"></div>
+
+      <div class="sec-hdr">
+        <span>核心宏观标的</span>
+        <span class="muted" style="font-weight:500;">点击表头排序 · 含60日持仓走势</span>
+      </div>
+      <div class="card">
+        <div class="wl-head">
+          <button onclick="QTApp.sortWatchlist('default')">标的 / 代码</button>
+          <span class="c" style="text-align:center;">60日走势</span>
+          <button class="r" onclick="QTApp.sortWatchlist('chg')">最新 / 涨跌 <span id="sortChgInd"></span></button>
+          <button class="r" onclick="QTApp.sortWatchlist('pos')">仓位 / 评分 <span id="sortPosInd"></span></button>
+        </div>
+        <div id="wlMacroList"></div>
+      </div>
+
+      <div class="sec-hdr">
+        <span>中美行业轮动 · 卫星图速览</span>
+        <span class="sec-link" onclick="QTApp.switchTab('satellite')">进入轮动终端 ›</span>
+      </div>
+      <div class="rot-dual-grid" id="wlRotGrid"></div>
+    </section>
+
+    <!-- ==================== PAGE 2: MARKET TERMINAL ==================== -->
+    <section class="page" id="page-market">
+      <div class="market-layout">
+        <div class="market-left">
+          <div class="quote-compact" id="quotePanel"></div>
+
+          <div class="tf-bar">
+            <div class="tf-tabs" id="tfTabs">
+              <button class="tf-btn" data-days="63">3月</button>
+              <button class="tf-btn" data-days="126">6月</button>
+              <button class="tf-btn active" data-days="252">1年</button>
+              <button class="tf-btn" data-days="756">3年</button>
+              <button class="tf-btn" data-days="99999">全部</button>
+            </div>
+            <div class="tf-actions">
+              <button class="chip-btn mono" id="btnLogScale" onclick="QTApp.toggleOverlay('logScale')">Log</button>
+              <button class="chip-btn" id="btnSubCount" onclick="QTApp.toggleSubCount()">双副图</button>
+              <button class="chip-btn" onclick="QTApp.openDateJumpSheet()">跳日期</button>
+            </div>
+          </div>
+
+          <!-- Rich Toggleable Annotation Layer Strip -->
+          <div class="anno-bar" id="annoBar"></div>
+
+          <!-- Collapsible Desktop Drawing & Range Measure Toolbar -->
+          <div class="draw-bar" id="drawBar">
+            <button class="chip-btn on" data-tool="crosshair" onclick="QTApp.setTool('crosshair')">十字星</button>
+            <button class="chip-btn" data-tool="measure" onclick="QTApp.setTool('measure')">区间统计</button>
+            <button class="chip-btn" data-tool="trend" onclick="QTApp.setTool('trend')">趋势线</button>
+            <button class="chip-btn" data-tool="hline" onclick="QTApp.setTool('hline')">水平线</button>
+            <button class="chip-btn" data-tool="fib" onclick="QTApp.setTool('fib')">黄金分割</button>
+            <button class="chip-btn" onclick="QTApp.undoDrawing()">撤销</button>
+            <button class="chip-btn" onclick="QTApp.clearDrawings()">清空线</button>
+          </div>
+          <div class="draw-hint-banner" id="drawHintBanner">
+            <span id="drawHintText"></span>
+            <button class="chip-btn" onclick="QTApp.setTool('crosshair')">完成</button>
+          </div>
+
+          <div class="chart-container">
+            <div class="chart-hud-strip mono" id="chartHud"></div>
+            <!-- Locked Crosshair Day Stepper (Non-occluding bar right above canvas) -->
+            <div class="cross-stepper mono" id="crossStepper">
+              <span style="font-size:10.5px;color:var(--accent);font-weight:600;">定格查价</span>
+              <div style="display:flex;align-items:center;gap:5px;">
+                <button class="cs-btn" onclick="QTApp.stepCross(-1)">‹ 上一日</button>
+                <button class="cs-btn" onclick="QTApp.stepCross(1)">下一日 ›</button>
+                <button class="cs-btn close" onclick="QTApp.clearCross()">取消</button>
+              </div>
+            </div>
+            <div class="chart-touch-area" id="chartTouchArea">
+              <canvas class="main-canvas" id="kCanvas"></canvas>
+
+              <!-- Floating Auto-Avoiding Crosshair Tooltip -->
+              <div class="cross-tooltip mono" id="crossTooltip"></div>
+
+              <!-- Jump to Latest Floating Button -->
+              <button class="jump-latest-btn mono" id="jumpLatestBtn" onclick="QTApp.jumpToLatest()">⇥ 最新</button>
+
+              <!-- Sub-chart 1 (Tap header or canvas to cycle!) -->
+              <div class="sub-header-bar mono" id="sub1Bar" onclick="QTApp.cycleSubSlot(1)"></div>
+              <canvas class="sub-canvas-1" id="subCanvas1" onclick="QTApp.cycleSubSlot(1)"></canvas>
+
+              <!-- Sub-chart 2 -->
+              <div class="sub-header-bar mono" id="sub2Bar" onclick="QTApp.cycleSubSlot(2)"></div>
+              <canvas class="sub-canvas-2" id="subCanvas2" onclick="QTApp.cycleSubSlot(2)"></canvas>
+            </div>
+          </div>
+
+          <!-- Desktop-Parity 10-Metric Range Statistics Card -->
+          <div class="range-panel" id="rangePanel"></div>
+        </div>
+
+        <!-- Right Column on Foldable/Tablet, Below Charts on Phone -->
+        <div class="market-right">
+          <div class="seg-bar">
+            <button class="seg-btn active" data-seg="radar" onclick="QTApp.switchSeg('radar')">行动雷达</button>
+            <button class="seg-btn" data-seg="factors" onclick="QTApp.switchSeg('factors')">宏观因子</button>
+            <button class="seg-btn" data-seg="backtest" onclick="QTApp.switchSeg('backtest')">回测绩效</button>
+            <button class="seg-btn" data-seg="guidance" onclick="QTApp.switchSeg('guidance')">实盘纪律</button>
+          </div>
+          <div class="seg-panel active" id="seg-radar"></div>
+          <div class="seg-panel" id="seg-factors"></div>
+          <div class="seg-panel" id="seg-backtest"></div>
+          <div class="seg-panel" id="seg-guidance"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 3: SATELLITE RRG & ROTATION ==================== -->
+    <section class="page" id="page-satellite">
+      <div class="seg-pills">
+        <button class="pill-tab active" id="satMarketCN" onclick="QTApp.setSatMarket('CN_ROTATION')">A股 12 行业轮动</button>
+        <button class="pill-tab" id="satMarketUS" onclick="QTApp.setSatMarket('US_ROTATION')">美股 10 行业轮动</button>
+      </div>
+      <div class="sat-toolbar">
+        <div style="display:flex;gap:5px;">
+          <button class="chip-btn on" id="satModeQuad" onclick="QTApp.setSatView('quad')">卫星象限</button>
+          <button class="chip-btn" id="satModeSectors" onclick="QTApp.setSatView('sectors')">行业对比</button>
+          <button class="chip-btn" id="satModeNav" onclick="QTApp.setSatView('nav')">策略净值</button>
+        </div>
+        <div style="display:flex;gap:4px;" id="satQuadTools">
+          <button class="chip-btn on" id="satScopeBtn" onclick="QTApp.toggleSatScope()">聚焦Top3</button>
+          <button class="chip-btn mono" id="satTrailBtn" onclick="QTApp.cycleSatTrail()">尾迹20日</button>
+          <button class="chip-btn on" id="satLblBtn" onclick="QTApp.toggleSatLabels()">标签</button>
+        </div>
+      </div>
+
+      <div class="sat-wrap">
+        <div class="chart-hud-strip mono" id="satHud"></div>
+        <canvas class="sat-canvas" id="satCanvas"></canvas>
+        <!-- Timeline Playback Scrubber (Full Desktop Parity!) -->
+        <div class="sat-playback" id="satPlaybackBar">
+          <button class="chip-btn mono" onclick="QTApp.stepSatDate(-5)">«周</button>
+          <button class="chip-btn mono" onclick="QTApp.stepSatDate(-1)">‹日</button>
+          <button class="chip-btn on" id="satPlayBtn" onclick="QTApp.toggleSatPlay()">▶ 回放</button>
+          <input type="range" class="sat-slider" id="satSlider" min="0" max="250" value="250" oninput="QTApp.onSatSlider(this.value)" />
+          <button class="chip-btn mono" onclick="QTApp.stepSatDate(1)">日›</button>
+          <button class="chip-btn mono" onclick="QTApp.resetSatDate()">最新</button>
+        </div>
+      </div>
+
+      <div id="satDetailSlot"></div>
+      <div class="sec-hdr">
+        <span>全行业实时打分排名（点击高亮轨迹）</span>
+        <span class="mono muted" id="satValveTxt"></span>
+      </div>
+      <div style="padding:0 12px;" id="satListArea"></div>
+    </section>
+
+    <!-- ==================== PAGE 4: PORTFOLIO ==================== -->
+    <section class="page" id="page-portfolio">
+      <div class="seg-pills" id="portSchemeChips"></div>
+      <div class="anno-bar" id="portCtrlStrip" style="padding:6px 12px;"></div>
+      <div class="card" style="padding:14px;margin-top:8px;" id="portSummaryCard"></div>
+
+      <div class="sec-hdr">
+        <span>组合净值走势 &amp; 水下回撤对比</span>
+        <span class="muted">滑屏 / 双指缩放 / 长按查值</span>
+      </div>
+      <div class="port-chart-card">
+        <div class="chart-hud-strip mono" id="portChartHud"></div>
+        <div class="chart-touch-area" id="portTouchArea">
+          <canvas class="port-canvas" id="portCanvas"></canvas>
+          <div class="sub-header-bar mono" id="portDdBar"></div>
+          <canvas class="port-dd-canvas" id="portDdCanvas"></canvas>
+        </div>
+      </div>
+
+      <div class="sec-hdr"><span>样本外 (OOS) 与全周期绩效</span></div>
+      <div style="padding:0 12px;" id="portBtArea"></div>
+
+      <div class="sec-hdr"><span>组合资金池纪律</span></div>
+      <div style="padding:0 12px;" id="portGuideArea"></div>
+    </section>
+  </main>
+
+  <!-- Clean 4-Tab Bottom Navigation Bar -->
+  <nav class="tabbar">
+    <button class="tab-item active" data-tab="home" onclick="QTApp.switchTab('home')">
+      <svg class="ic ic-lg" viewBox="0 0 24 24"><rect x="3" y="13" width="4" height="8" rx="1"/><rect x="10" y="9" width="4" height="12" rx="1"/><rect x="17" y="4" width="4" height="17" rx="1"/></svg>
+      <span>自选</span>
+    </button>
+    <button class="tab-item" data-tab="market" onclick="QTApp.switchTab('market')">
+      <svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>
+      <span>行情</span>
+    </button>
+    <button class="tab-item" data-tab="satellite" onclick="QTApp.switchTab('satellite')">
+      <svg class="ic ic-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/><circle cx="16.5" cy="7.5" r="2" fill="currentColor"/></svg>
+      <span>轮动</span>
+    </button>
+    <button class="tab-item" data-tab="portfolio" onclick="QTApp.switchTab('portfolio')">
+      <svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15.5 3.7A9 9 0 0 1 20.3 8.5L12 12z"/></svg>
+      <span>组合</span>
+    </button>
+  </nav>
+</div>
+
+<!-- Fullscreen Landscape Modal (Fixed HiDPI Coordinates!) -->
+<div id="fsOverlay">
+  <div id="fsStage">
+    <div class="fs-topbar">
+      <div class="fs-info mono" id="fsHeaderInfo"></div>
+      <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+        <button class="chip-btn" onclick="QTApp.setFsDays(63)">3月</button>
+        <button class="chip-btn" onclick="QTApp.setFsDays(252)">1年</button>
+        <button class="chip-btn" onclick="QTApp.setFsDays(756)">3年</button>
+        <button class="chip-btn" onclick="QTApp.setFsDays(99999)">全</button>
+        <button class="chip-btn mono" id="fsLogBtn" onclick="QTApp.toggleOverlay('logScale')">Log</button>
+        <button class="chip-btn on" onclick="QTApp.closeFullscreen()">退出横屏</button>
+      </div>
+    </div>
+    <div class="fs-body">
+      <div class="fs-charts" id="fsTouchArea">
+        <canvas id="fsMainCanvas"></canvas>
+        <canvas id="fsScoreCanvas" style="border-top:1px solid var(--border);"></canvas>
+        <canvas id="fsPosCanvas" style="border-top:1px solid var(--border);"></canvas>
+      </div>
+      <div class="fs-side" id="fsSidebar"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Universal Bottom Sheet -->
+<div class="sheet-mask" id="sheetMask" onclick="if(event.target===this)QTApp.closeSheet()">
+  <div class="sheet-body">
+    <div class="sheet-handle"></div>
+    <div class="sheet-hdr">
+      <div class="sheet-title" id="sheetTitle">详情</div>
+      <button class="sheet-close" onclick="QTApp.closeSheet()">
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div id="sheetContent"></div>
+  </div>
+</div>
+
+<div id="toastBox"></div>
+
+<script src="./js/storage_sync.js"></script>
+<script src="./js/data_engine.js"></script>
+<script src="./js/chart_engine.js"></script>
+<script src="./js/gestures.js"></script>
+<script src="./js/satellite.js"></script>
+<script src="./js/app.js"></script>
+</body>
+</html>

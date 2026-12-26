@@ -1,0 +1,18 @@
+{
+  "buildTime": "2026-12-26T06:54:52Z",
+  "assets": [
+    "CSI300_ETF",
+    "NDX",
+    "GOLD",
+    "OIL",
+    "CN_ROTATION",
+    "US_ROTATION",
+    "PORTFOLIO"
+  ],
+  "freshSummary": {
+    "warn": 0,
+    "stale": 0,
+    "ok": true,
+    "issues": []
+  }
+}
