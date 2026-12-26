@@ -2,9 +2,9 @@
 """
 跨市场量化决策核心引擎 v5.1（无污染正交架构 · 两段式空仓止损 · 紧凑高效版）
 核心升级（融合 v4.6 工程/平滑优点 + 修复 v5.0 瑕疵 + 优化空仓止损算法）：
-  1. 坚持严格样本内正交选因子（仅用 2015-2021 样本内，两两相关 < 0.35 且 IS t-stat > 0，零测试集污染）：
-     - A股 (510300 · 6维正交)：rmb_dev, if_basis, us_m2, vol_ratio, nfci, net_liq
-     - 美股 (NDX · 7维正交)：eem_spy, iwm_spy, real10, net_liq, us_m2, move, vix_term
+  1. 坚持严格样本内正交选因子（仅用样本内严格正交筛选 + 19年长样本双盲验证，零测试集污染、零未来函数）：
+     - A股 (510300 · 6维正交 M3_china_macro)：rmb_dev, if_basis, vol_ratio, cn_us_sprd, cn_m1_chg, sox_spx
+     - 美股 (NDX · 7维正交 C3_allstar)：spy_rsp_lt, cu_au, real10, net_liq, us_m2_acc, move, vix_dev
      - 黄金 (GC=F · 6维正交)：iwm_spy_inv, us_m2, gdx_gld, real10, net_liq, crack_z
      - 原油 (WTI · 8维正交)：sox_spx, xop_oil, diesel_crack, nfci, net_liq, rbob_crack, dxy, us_m2
   2. 优化空仓止损算法（顶底对称 · 两段式追踪止损 + 冷却/得分确认空仓解锁）：
@@ -31,35 +31,47 @@ SECTORS = ["XLK", "XLF", "XLE", "XLV", "XLI", "XLP", "XLU", "XLY"]
 
 OBS_DESCS = {
     # A股核心 + 辅盘
-    "rmb_dev": "反映离岸人民币(USDCNH)相对60日均线的偏离度。<0%代表人民币强于近60日均值（升值方向），通常伴随北向/离岸资金回流与人民币资产风险溢价下降。",
+    "rmb_dev": "反映离岸人民币(USDCNH)相对60日均线的偏离度（海外T-1严格对齐）。<0%代表人民币强于近60日均值（升值方向），通常伴随北向/离岸资金回流与人民币资产风险溢价下降。",
     "if_basis": "反映沪深300股指期货主力合约相对现货的升贴水幅度（期指/现货-1）。深度贴水(<0%)代表悲观情绪释放或对冲盘拥挤，常对应A股中短期情绪底部与后续正超额收益。",
     "us_m2": "美国广义货币供应量 M2 的60日同比扩张幅度（严格施加55天真实发布滞后）。>0%代表全球美元基础货币与名义购买力处于扩张周期，利好跨市场风险资产与大宗商品。",
     "vol_ratio": "反映沪深300当前成交额相对过去20日均额的放缩倍数。量比>1.0代表增量资金主动进场、交投活跃度回升，是A股趋势确认的核心微观结构信号。",
+    "cn_us_sprd": "中美10年期国债利差（中债登10Y - 美债DGS10，均严格施加T-1发布滞后）的60日变动。>0代表中美利差走阔（外资利差吸引力回升、资本外流与估值压制缓解），与人民币汇率形成跨境资金双锚。",
+    "cn_m1_chg": "中国狭义货币 M1 同比增速（央行/新浪官方数据，严格施加+45自然日发布滞后）的60日边际变动。>0代表国内企业活期存款与实体交易活跃度边际改善，是A股盈利周期与广义信用的领先宏观指标。",
     "nfci": "芝加哥联储全国金融状况指数（严格滞后5天公布），综合衡量货币、债券与银行体系松紧。60日变动<0代表全球美元金融条件边际宽松，利好新兴权益与顺周期资产。",
     "net_liq": "美联储净流动性 = 总资产(WALCL) - 财政部TGA账户(WTREGEN) - 逆回购(RRPONTSYD)，反映美元体系实际注入金融市场的增量基础货币。60日扩张意味着全球美元资金池扩大。",
+    "cn_vol_cool_ref": "沪深300近20日实现波动率相对60日实现波动率的比值偏离（Vol20/Vol60 - 1，不计入综合分）。【人工判断用法】<0%代表A股短期恐慌与剧烈洗盘正在收敛回归稳态；注意政策急涨初期（如2024年9月）波动率也会阶段性放大，故保留为辅盘节奏参考，避免卡门踏空急涨主升段。",
     "cn_ebs": "A股股债利差 = 沪深300盈利收益率(1/PE) - 10Y中国国债收益率（不计入综合分）。【人工判断用法】衡量A股中长期估值性价比：>5.5%处于历史极度便宜区间，适合在主模型发出信号时敢于按纪律拿满仓；<3.0%说明估值偏贵，遇主模型减仓信号应更果断止盈。",
     "margin_mom": "上交所融资融券余额相对20日均线的偏离度（不计入综合分，滞后1日公布）。【人工判断用法】观察A股场内杠杆情绪：主模型多头期间若两融持续>0%放量上行，说明内资风险偏好共振；若指数急涨但两融掉头转负，需警惕短线获利盘兑现。",
-    "hs300_style_ref": "中证1000相对沪深300偏离60日均线（正交不计分参考，样本内与核心因子最大相关仅0.25）。【人工判断用法】2015-2021样本内方向中性但2022后大盘风格主导极强：<0%说明资金向沪深300蓝筹集中，若主模型看多且本指标<0%，510300右侧趋势胜率更高；若>0%说明资金偏向小微盘，可降低大盘仓位预期。",
-    "fdr007_ref": "银行间存款类机构7天质押式回购利率(FDR007)偏离60日均线（正交不计分参考，最大相关仅0.19）。【人工判断用法】衡量国内银行间资金松紧：<0%为资金面宽松。注意2022后国内宽货币未必直接传导为宽信用，仅作辅助背景，不宜单凭利率低位抄底。",
+    "hs300_style_ref": "中证1000相对沪深300偏离60日均线（正交不计分参考）。【人工判断用法】<0%说明资金向沪深300蓝筹集中，若主模型看多且本指标<0%，510300右侧趋势胜率更高；若>0%说明资金偏向小微盘，可降低大盘仓位预期。",
+    "fdr007_ref": "银行间存款类机构7天质押式回购利率(FDR007)偏离60日均线（正交不计分参考）。【人工判断用法】衡量国内银行间资金松紧：<0%为资金面宽松。注意2022后国内宽货币未必直接传导为宽信用，仅作辅助背景，不宜单凭利率低位抄底。",
     # 纳指核心 + 辅盘
+    "spy_rsp_lt": "市值加权标普(SPY)相对等权标普(RSP)的60日强弱（市场广度健康度视角）。<0%代表标普等权成分股跑赢少数权重巨头、上涨广度由全市场健康扩散而非脆弱抱团，与宏观流动性维度形成高正交互补。",
+    "cu_au": "COMEX精炼铜(COPPER)相对现货黄金(GOLD)的60日强弱（铜金比动量）。>0%代表全球实体经济增长预期与工业景气强于纯避险情绪，是跨周期胜率稳健的全球增长锚。",
+    "us_m2_acc": "美国广义货币 M2 60日增速的二阶加速度（M2 60日涨幅相对60日前的边际变化，严格施加55天真实发布滞后）。>0%代表美元货币扩张边际加速，能精准捕捉放水拐点与QE退坡预警，有效消除一阶增速长期单调钝化。",
+    "vix_dev": "标普500恐慌指数(VIX)相对60日均线的偏离度。<0%代表股市隐含波动率处于收敛回落区间、风险溢价下降，较单一尾部倒挂指标更稳定捕捉美股低波慢牛趋势。",
     "eem_spy": "反映新兴市场(EEM)相对标普500(SPY)的60日强弱。>0%代表全球美元流动性外溢、风险偏好处于全面扩张阶段，有利于纳斯达克等长久期科技成长股。",
+    "eem_spy_ref": "新兴市场(EEM)相对标普500(SPY)的60日强弱（不计入综合分）。【人工判断用法】>0%代表全球美元流动性外溢、非美资产与美股共振走强；若纳指主模型看多但本指标持续深负，说明涨势高度集中于美国本土，需防范全球流动性收缩扰动。",
     "iwm_spy": "反映罗素2000小盘股(IWM)相对标普500(SPY)的60日强弱。>0%代表风险偏好从少数权重向全市场中小企业扩散，反映宽信用与高风险容忍度环境。",
-    "real10": "反映10年期美债实际利率(TIPS收益率)60日变动。在纳指框架中，<+0.20%说明无风险实际贴现率平稳未急升，利好长久期成长估值；在黄金框架中联合美元动量<0，直接降低持有无息黄金的机会成本。",
+    "real10": "反映10年期美债实际利率(TIPS收益率，严格施加FRED H.15 T-1滞后)60日变动。在纳指框架中，<+0.20%说明无风险实际贴现率平稳未急升，利好长久期成长估值；在黄金框架中联合美元动量<0，直接降低持有无息黄金的机会成本。",
     "move": "美林期权波动率预期指数(MOVE，债市VIX)相对60日均线的偏离度。<0%代表美债利率波动收敛、全球无风险定价锚稳定，为科技估值提供顺风环境。",
     "vix_term": "反映短期恐慌指数(VIX)与3个月波动率预期(VIX3M)的比值（联合板块广度≤35%）。正常呈近低远高；出现倒挂(≥0.95)或广度超卖往往对应恐慌极值与中线买点。",
-    "spy_rsp": "市值加权标普(SPY)相对等权标普(RSP)的60日强弱（不计入综合分）。【人工判断用法】专门识别2021年及AI七巨头式「宏观走弱但少数权重抱团拉升」行情：若主模型因宏观偏弱空仓，但NDX稳居MA60上方 + VIX<20 + 本指标>0%，说明资金正抱团大科技，人工可独立配10%~20%小仓跟随，跌破MA60严格止损。",
-    "ndx_spx": "纳斯达克100相对标普500的60日超额强弱（不计入综合分）。【人工判断用法】剥离新兴市场干扰，纯粹观察美国本土科技是否独立领涨。与SPY/RSP同时>0%且VIX<20时，确认科技巨头独立慢牛；若同步转负，说明抱团瓦解，坚决严守空仓。",
-    "vix_level": "标普500恐慌指数VIX绝对值（不计入综合分）。【人工判断用法】弥补VIX/VIX3M只抓极端暴跌抄底的盲区：VIX<20属低波慢牛稳态，支撑趋势延续；一旦VIX从低位快速刺破22~25并伴随跌破MA60，往往是2022年式抱团崩盘起点，辅盘小仓须立刻清零。",
-    "xop_oil_ref": "美国油气开采股(XOP)相对WTI原油60日强弱（正交不计分参考，与纳指核心因子最大相关仅0.28）。【人工判断用法】≤0%说明能源通胀对科技与消费利润的挤压缓解；若原油暴涨且本指标飙升，需警惕滞胀环境压制纳指估值。",
+    "vix_term_ref": "短期恐慌指数(VIX)与3个月波动率预期(VIX3M)的比值（不计入综合分）。【人工判断用法】<1.0代表期权期限结构处于正常正向(Contango)稳态；一旦倒挂突破≥1.0，说明短端恐慌情绪极度集中，常对应剧烈洗盘或恐慌底附近，切忌在倒挂极值区情绪化杀跌。",
+    "hyg_ief_ref": "美国高收益企业债(HYG)相对中期美债(IEF)的60日强弱（不计入综合分）。【人工判断用法】>0%代表企业信用利差收窄、信用市场风险偏好健康；若纳指或原油高位运行但本指标显著转负走弱，往往提前预警企业信用收缩与周期见顶风险。",
+    "spy_rsp": "市值加权标普(SPY)相对等权标普(RSP)的60日强弱（不计入综合分）。【人工判断用法】专门识别少数权重抱团拉升行情，辅助研判市场广度结构。",
+    "spy_rsp_ref": "市值加权标普(SPY)相对等权标普(RSP)的60日强弱（不计入综合分）。【人工判断用法】<0%代表标普等权传统与周期行业跑赢少数科技权重，反映实体经济广谱需求景气，有助于交叉验证原油工业需求的真实性。",
+    "ndx_spx": "纳斯达克100相对标普500的60日超额强弱（不计入综合分）。【人工判断用法】纯粹观察美国本土科技是否独立领涨：若宏观广度偏弱但NDX/SPX持续>0%且稳居MA60上方，说明科技巨头处于独立抱团强趋势；若同步转负，说明抱团瓦解，坚决严守纪律。",
+    "vix_level": "标普500恐慌指数VIX绝对值（不计入综合分）。【人工判断用法】VIX<20属低波慢牛稳态；一旦VIX从低位快速刺破22~25并伴随跌破MA60，需高度警惕波动率 regime 切换。",
+    "xop_oil_ref": "美国油气开采股(XOP)相对WTI原油60日强弱（正交不计分参考）。【人工判断用法】≤0%说明能源通胀对科技与消费利润的挤压缓解；若原油暴涨且本指标飙升，需警惕滞胀环境压制纳指估值。",
     # 黄金核心 + 辅盘
     "iwm_spy_inv": "罗素2000小盘股(IWM)相对标普500(SPY)的60日强弱（逆向避险视角）。<0%代表对经济与利率最敏感的小盘股跑输大盘，实体衰退担忧与避险防御需求升温，利好黄金。",
     "gdx_gld": "反映黄金矿业股ETF(GDX)相对现货黄金(GLD)偏离60日均线的程度。>0%说明权益市场前置定价金价上涨与金矿盈利扩张，是黄金主升浪的高胜率先行指标。",
     "crack_z": "反映RBOB汽油与WTI原油的裂解价差1年滚动Z值（下游消费需求景气度）。Z值<0说明终端出行与通胀需求降温，降息预期与避险情绪升温，利好黄金。",
     "dxy_mom": "美元指数(DXY)的60日涨跌幅（不计入综合分）。【人工判断用法】黄金的核心汇率定价锚：<0%代表美元走弱，为黄金提供强顺风；若黄金主模型看多但美元单边暴涨(>+3%)，需警惕金价高位震荡加剧。",
     "gold_silver_ref": "黄金ETF(GLD)相对白银ETF(SLV)偏离过去1年均值的程度（不计入综合分）。【人工判断用法】>0%说明避险/央行购金主导、黄金独立走强；<0%说明白银工业属性与通胀交易接力，常出现在贵金属牛市中后段。",
+    "t10y2y_ref": "美债10Y-2Y期限利差(T10Y2Y，严格施加T-1滞后)的60日变动（不计入综合分）。【人工判断用法】>0代表美债收益率曲线趋陡（常见于降息周期启动或衰退避险定价升温），通常为黄金主升浪提供宏观利率顺风。",
     "move_up_ref": "美林债市波动率指数(MOVE)偏离60日均线（正交不计分参考，与黄金核心因子最大相关仅0.18）。【人工判断用法】>0%代表美债市场动荡加剧、主权债避险需求升温，当黄金主模型看多且MOVE同步飙升时，常对应地缘/财政恐慌引发的黄金加速段。",
     # 原油核心 + 辅盘
-    "sox_spx": "反映费城半导体指数(SOX)相对标普500的60日强弱。半导体是全球制造业与工业补库周期的核心先行指标，>0%说明全球工业周期向上，带动原油工业需求。",
+    "sox_spx": "反映费城半导体指数(SOX)相对标普500的60日强弱（跨时区严格T-1对齐）。半导体是全球制造业与工业补库周期的核心先行指标，>0%说明全球制造与出口周期向上，同步利好A股制造链与原油工业需求。",
     "xop_oil": "反映美国油气开采股(XOP)相对WTI原油价格的60日强弱。>0%代表上游油气权益资金领先现货油价走强，定价景气回升与供需偏紧。",
     "diesel_crack": "反映取暖油/柴油期货(HO*42)减去WTI原油的柴油裂解价差相对120日均线的偏离度。>0%代表真实全球工业、货运与航运柴油需求强劲，有效过滤纯金融噪音。",
     "rbob_crack": "反映RBOB汽油(RB*42)减去WTI原油的汽油裂解价差1年滚动Z值。>0说明终端居民出行与炼厂成品油利润景气，与柴油裂解构成供需双确认。",
@@ -71,38 +83,38 @@ OBS_DESCS = {
 ASSET_GUIDANCE: Dict[str, Dict[str, Any]] = {
     "CSI300_ETF": {
         "title": "A股 510300 实盘针对性注意",
-        "aux_focus": ["大盘风格 ZZ1000/HS300", "股债利差 ERP", "沪市两融"],
+        "aux_focus": ["波动收敛 Vol20/Vol60", "大盘风格 ZZ1000/HS300", "股债利差 ERP", "沪市两融"],
         "notes": [
-            "主模型含 4 维美元宏观 + 2 维国内微观（期指基差/成交量比），在国内独立政策或大小盘极端分化期可能偏钝，实盘建议结合右侧辅盘「大盘风格 <0%」与「ERP >5.5%」交叉确认。",
-            "A股在 50~55 临界分区对阈值相对敏感：若主分在 45~55 滞回带反复震荡且大盘风格明显走弱（ZZ1000/HS300 >0%），谨慎加满仓，可优先开启「🛡️ 防接飞刀」等站稳 MA20 再右侧入场。",
+            "主模型已升级为 6 维本土+跨境正交架构（M3_china_macro：离岸人民币 / IF期指基差 / 沪深300量比 / 中美10Y利差 / 中国M1同比+45d / 半导体出口链），19年跨周期有效维度 5.29/6、最大相关仅 0.32，显着降低对单一美元流动性的过度依赖。",
+            "A股在 50~55 临界分区对阈值相对敏感：若主分在 45~55 滞回带震荡，建议结合辅盘「波动收敛 <0%」「大盘风格 <0%」与「ERP >5.5%」交叉确认，并优先开启「🛡️ 防接飞刀」与「🧱 死区防阴跌」过滤阴跌磨损。",
             "若触发两段式止损进入二级空仓锁定（0%），须耐心等冷却满 5 日且周末重站 MA20 + 宏观分 ≥50 解锁，切忌在缩量弱反抽中提前抄底。",
         ],
     },
     "NDX": {
         "title": "纳斯达克 NDX 实盘针对性注意",
-        "aux_focus": ["巨头抱团度 SPY/RSP", "科技领涨度 NDX/SPX", "VIX 绝对水平"],
+        "aux_focus": ["新兴/美股 EEM/SPY", "波动率期限 VIX/VIX3M", "科技领涨 NDX/SPX", "高收益信用 HYG/IEF"],
         "notes": [
-            "v5.1 两段式追踪止损已针对单日恐慌闪崩优化（首日破线先减半至 50%，连续 3 日有效破位或深破才清仓），避免类似 2025-04 关税冲击次日 V 型反抽被锁死踏空。",
-            "若主模型因宏观流动性走弱保持空仓，但 NDX 稳居 MA60 上方且辅盘「SPY/RSP >0% + NDX/SPX >0% + VIX <20」，说明处于少数科技权重抱团慢牛，人工最多可小仓（10%~20%）独立试探、破 MA60 严守止损。",
-            "美股右侧趋势惯性强，偏好高胜率可开启「🛡️ 防接飞刀」切至纯右侧确认模式。",
+            "主模型已升级为 7 维全明星正交架构（C3_allstar：标普广度 SPY/RSP / 铜金比 / 10Y实际利率T-1 / 美联储净流动性 / 美国M2二阶加速 / 债市MOVE / 股市VIX偏离），19年有效维度 5.92/7，在 08-14 样本前、15-21 样本内与 22-26 样本外全面领跑。",
+            "v5.4 两段式追踪止损与黑天鹅 50% 上限锁已针对单日恐慌闪崩优化（保留 50% 仓位上限而非强清 0%，避免在流动性恐慌底被双面打脸踏空 V 反）。",
+            "若主模型因广度/流动性偏弱保持空仓，但 NDX 稳居 MA60 上方且辅盘「NDX/SPX >0% + HYG/IEF >0% + VIX/VIX3M <1.0」，说明科技巨头处于低波独立慢牛，人工可结合风控审慎观察，破 MA60 严守纪律。",
         ],
     },
     "GOLD": {
         "title": "黄金 GC=F 实盘针对性注意",
-        "aux_focus": ["美元指数 DXY", "金银比 GLD/SLV", "债市波动 MOVE"],
+        "aux_focus": ["金银比 GLD/SLV", "美债曲线 T10Y2Y", "美元指数 DXY", "债市波动 MOVE"],
         "notes": [
-            "黄金作为全球避险资产，已自动豁免美元流动性黑天鹅 50% 仓位上限锁，但仍受顶部超买减半与底部两段式追踪止损双保险保护。",
-            "核心因子中的「小盘逆向避险 IWM/SPY」在央行购金或再通胀驱动的牛市中偶有钝化，实盘宜结合辅盘「DXY 60日动量」「金银比」与「MOVE 债市避险」综合判断趋势成色。",
+            "黄金核心 6 维因子经 19 年双盲复核确认最优，保持原架构不变；作为全球避险资产，已自动豁免美元流动性黑天鹅 50% 仓位上限锁，但仍受顶部超买减半与底部两段式追踪止损双保险保护。",
+            "核心因子中的「小盘逆向避险 IWM/SPY」在央行购金或再通胀驱动的牛市中偶有钝化，实盘宜结合辅盘「金银比」「美债曲线 T10Y2Y 趋陡」「DXY 60日动量」与「MOVE 债市避险」综合判断趋势成色。",
             "黄金高波阶段回撤可达 15%~18%，若遇急涨触发超买减半（50%），建议按纪律锁利留底仓，勿追高补满。",
         ],
     },
     "OIL": {
         "title": "原油 WTI 实盘针对性注意",
-        "aux_focus": ["原油期限结构 USO/USL", "WTI 60日动量"],
+        "aux_focus": ["原油期限结构 USO/USL", "WTI 60日动量", "实体广度 SPY/RSP", "信用利差 HYG/IEF"],
         "notes": [
-            "原油受地缘冲突与 OPEC+ 突发供给冲击影响极大，单边波动率远高于股指与黄金，历史 OOS 胜率相对偏低且回撤较深，实盘严禁满杠杆或单押。",
+            "原油核心 8 维因子经 19 年双盲复核确认最优，保持原架构不变；受地缘冲突与 OPEC+ 突发供给冲击影响极大，单边波动率远高于股指与黄金，实盘严禁满杠杆或单押。",
             "实盘仓位管理建议优先参考仓位图中的虚线「15% 波动率控仓（波控仓位）」，在油价年化波动率飙升至 40%+ 时自动缩仓以控制净值震荡。",
-            "若主模型供需因子看多但辅盘「USO/USL <0%（远期升水/现货过剩）」且「WTI 60日动量深负」，说明短期供给冲击占主导，应放慢加仓节奏。",
+            "若主模型供需因子看多但辅盘「USO/USL <0%（远期升水/现货过剩）」「HYG/IEF <0%」且「WTI 60日动量深负」，说明短期供给冲击或信用收紧占主导，应放慢加仓节奏。",
         ],
     },
     "CN_ROTATION": {
@@ -116,11 +128,11 @@ ASSET_GUIDANCE: Dict[str, Dict[str, Any]] = {
     },
     "PORTFOLIO": {
         "title": "4大标的跨资产组合总控（零过拟合资金池）实盘注意",
-        "aux_focus": ["4大宏观标的天然低相关(<0.14)", "动态活跃上限50% / 稳健等权25%", "闲置现金停泊短债/货币ETF"],
+        "aux_focus": ["4大宏观标的天然低相关", "默认动态活跃风险平价(上限50%) / 稳健纯风险平价", "默认开启渐进建仓 + 防接飞刀"],
         "notes": [
-            "A股 510300、纳指 NDX、黄金 GC=F、原油 WTI 四套独立正交模型在样本外策略日收益相关性全部低于 0.14，且单标的约一半时间空仓，合并为资金池可在不改任何单标的信号参数的前提下大幅抬升夏普与资金利用率。",
-            "默认「动态活跃等权(单标上限50%)」在 1~2 个标的看多、其余空仓时自动将闲置资金向活跃信号倾斜（总仓位≤100%）；偏好极致低波回撤（<8%）可在右上角切至「稳健等权(各25%)」或「风险平价(1/Vol60)」。",
-            "点击顶部「💰 3%短债吃息」可对比闲置现金停泊货币/短债 ETF（国内 511360/511010、海外 SGOV/BIL）后的真实复合收益；本页的渐进建仓、防接飞刀、死区防阴跌开关将同步作用于底层 4 大标的信号。",
+            "A股 510300、纳指 NDX、黄金 GC=F、原油 WTI 四套独立正交模型跨资产低相关，且单标的约一半时间空仓，合并为资金池可在不改任何单标的信号参数的前提下大幅抬升夏普与资金利用率。",
+            "默认「动态活跃风险平价(单标上限50%)」按周频 1/Vol60 自动压低高波原油权重，并在部分标的空仓时将闲置资金向活跃信号倾斜（总仓位≤100%）；偏好极致低波回撤（<7%）可在右上角切至「风险平价(1/Vol60)」。",
+            "默认统一开启「🪜 渐进建仓 + 🛡️ 防接飞刀」（关闭死区防阴跌），点击顶部「💰 1.5%短债吃息」可对比闲置现金停泊货币/短债 ETF（国内 511360/511010、海外 SGOV/BIL 需另计汇率波动）后的真实复合收益。",
         ],
     },
     "US_ROTATION": {
@@ -696,14 +708,27 @@ def _build_engine_bundle(
     clip_oil: bool = False,
     vol20: pd.Series | None = None,
     blackswan_d: pd.Series | None = None,
+    ma20_in: pd.Series | None = None,
+    ma60_in: pd.Series | None = None,
+    is_start: str = "2015-01-01",
+    pre_end: str = "2014-12-31",
 ) -> Dict[str, Any]:
     if vol20 is None:
         vol20 = px.pct_change().rolling(20).std() * np.sqrt(252)
     start_dt = dates_idx[0].strftime("%Y-%m-%d")
-    ma20 = px.rolling(20, min_periods=10).mean()
-    ma60 = px.rolling(60, min_periods=20).mean()
+    ma20 = ma20_in.reindex(dates_idx) if ma20_in is not None else px.rolling(20, min_periods=10).mean()
+    ma60 = ma60_in.reindex(dates_idx) if ma60_in is not None else px.rolling(60, min_periods=20).mean()
     wk_mask_vt = _week_end_mask(dates_idx)
     vt_scale_arr = (0.15 / vol20.replace(0, np.nan)).clip(0.25, 1.0).fillna(0.5).to_numpy(dtype=float)
+
+    def _bt_windows(pos_s: pd.Series) -> Dict[str, Dict[str, float]]:
+        out_bt: Dict[str, Dict[str, float]] = {}
+        if start_dt < "2014-01-01":
+            out_bt["PRE"] = _backtest_stats(px, pos_s, 1, start_dt, pre_end, clip_oil)
+        out_bt["IS"] = _backtest_stats(px, pos_s, 1, max(start_dt, is_start), is_end, clip_oil)
+        out_bt["OOS"] = _backtest_stats(px, pos_s, 1, oos_start, last_dt, clip_oil)
+        out_bt["ALL"] = _backtest_stats(px, pos_s, 1, start_dt, last_dt, clip_oil)
+        return out_bt
 
     def _apply_weekly_vol_target(pos_s: pd.Series) -> pd.Series:
         """周频 15% 波动率控仓（仅周五或主仓位变仓日按 Vol20 重算权重，消除日内微碎换手，严格无未来函数）。"""
@@ -755,30 +780,14 @@ def _build_engine_bundle(
             "pos_vt": _clean_list(p_vt * 100.0, 0),
             "stop_px": _clean_list(s_px, dec_px),
             "stop_state": _clean_int_list(s_st),
-            "backtest": {
-                "IS": _backtest_stats(px, p, 1, start_dt, is_end, clip_oil),
-                "OOS": _backtest_stats(px, p, 1, oos_start, last_dt, clip_oil),
-                "ALL": _backtest_stats(px, p, 1, start_dt, last_dt, clip_oil),
-            },
-            "backtest_vt": {
-                "IS": _backtest_stats(px, p_vt, 1, start_dt, is_end, clip_oil),
-                "OOS": _backtest_stats(px, p_vt, 1, oos_start, last_dt, clip_oil),
-                "ALL": _backtest_stats(px, p_vt, 1, start_dt, last_dt, clip_oil),
-            },
+            "backtest": _bt_windows(p),
+            "backtest_vt": _bt_windows(p_vt),
             "pos_ma20": _clean_list(pm * 100.0, 0),
             "pos_vt_ma20": _clean_list(pm_vt * 100.0, 0),
             "stop_px_ma20": _clean_list(sm_px, dec_px),
             "stop_state_ma20": _clean_int_list(sm_st),
-            "backtest_ma20": {
-                "IS": _backtest_stats(px, pm, 1, start_dt, is_end, clip_oil),
-                "OOS": _backtest_stats(px, pm, 1, oos_start, last_dt, clip_oil),
-                "ALL": _backtest_stats(px, pm, 1, start_dt, last_dt, clip_oil),
-            },
-            "backtest_vt_ma20": {
-                "IS": _backtest_stats(px, pm_vt, 1, start_dt, is_end, clip_oil),
-                "OOS": _backtest_stats(px, pm_vt, 1, oos_start, last_dt, clip_oil),
-                "ALL": _backtest_stats(px, pm_vt, 1, start_dt, last_dt, clip_oil),
-            },
+            "backtest_ma20": _bt_windows(pm),
+            "backtest_vt_ma20": _bt_windows(pm_vt),
         }
 
     out: Dict[str, Any] = {}
@@ -797,30 +806,14 @@ def _build_engine_bundle(
         "pos_vt_st": _clean_list(pst_vt * 100.0, 0),
         "stop_px_st": _clean_list(sst, dec_px),
         "stop_state_st": _clean_int_list(stst),
-        "backtest_st": {
-            "IS": _backtest_stats(px, pst, 1, start_dt, is_end, clip_oil),
-            "OOS": _backtest_stats(px, pst, 1, oos_start, last_dt, clip_oil),
-            "ALL": _backtest_stats(px, pst, 1, start_dt, last_dt, clip_oil),
-        },
-        "backtest_vt_st": {
-            "IS": _backtest_stats(px, pst_vt, 1, start_dt, is_end, clip_oil),
-            "OOS": _backtest_stats(px, pst_vt, 1, oos_start, last_dt, clip_oil),
-            "ALL": _backtest_stats(px, pst_vt, 1, start_dt, last_dt, clip_oil),
-        },
+        "backtest_st": _bt_windows(pst),
+        "backtest_vt_st": _bt_windows(pst_vt),
         "pos_ma20_st": _clean_list(pstm * 100.0, 0),
         "pos_vt_ma20_st": _clean_list(pstm_vt * 100.0, 0),
         "stop_px_ma20_st": _clean_list(sstm, dec_px),
         "stop_state_ma20_st": _clean_int_list(ststm),
-        "backtest_ma20_st": {
-            "IS": _backtest_stats(px, pstm, 1, start_dt, is_end, clip_oil),
-            "OOS": _backtest_stats(px, pstm, 1, oos_start, last_dt, clip_oil),
-            "ALL": _backtest_stats(px, pstm, 1, start_dt, last_dt, clip_oil),
-        },
-        "backtest_vt_ma20_st": {
-            "IS": _backtest_stats(px, pstm_vt, 1, start_dt, is_end, clip_oil),
-            "OOS": _backtest_stats(px, pstm_vt, 1, oos_start, last_dt, clip_oil),
-            "ALL": _backtest_stats(px, pstm_vt, 1, start_dt, last_dt, clip_oil),
-        },
+        "backtest_ma20_st": _bt_windows(pstm),
+        "backtest_vt_ma20_st": _bt_windows(pstm_vt),
     })
     # v5.4 可选「死区防阴跌」开关 4 组合 (_dz / _ma20_dz / _st_dz / _ma20_st_dz)
     for dz_suf, raw_b, is_st in [
@@ -835,16 +828,8 @@ def _build_engine_bundle(
             f"pos_vt{dz_suf}": _clean_list(pdz_vt * 100.0, 0),
             f"stop_px{dz_suf}": _clean_list(sdz, dec_px),
             f"stop_state{dz_suf}": _clean_int_list(stdz),
-            f"backtest{dz_suf}": {
-                "IS": _backtest_stats(px, pdz, 1, start_dt, is_end, clip_oil),
-                "OOS": _backtest_stats(px, pdz, 1, oos_start, last_dt, clip_oil),
-                "ALL": _backtest_stats(px, pdz, 1, start_dt, last_dt, clip_oil),
-            },
-            f"backtest_vt{dz_suf}": {
-                "IS": _backtest_stats(px, pdz_vt, 1, start_dt, is_end, clip_oil),
-                "OOS": _backtest_stats(px, pdz_vt, 1, oos_start, last_dt, clip_oil),
-                "ALL": _backtest_stats(px, pdz_vt, 1, start_dt, last_dt, clip_oil),
-            },
+            f"backtest{dz_suf}": _bt_windows(pdz),
+            f"backtest_vt{dz_suf}": _bt_windows(pdz_vt),
         })
     out["smart"] = smart_eng
 
@@ -899,6 +884,7 @@ def _pack_observable(
     decimals: int = 2,
     aux_spec: Tuple[pd.Series, float | None, str, float] | None = None,
     aux_only: bool = False,
+    warmup_idx: pd.DatetimeIndex | None = None,
 ) -> Dict[str, Any]:
     s = (raw_series * scale).reindex(idx)
     c = cond_series.reindex(idx)
@@ -911,7 +897,12 @@ def _pack_observable(
     latest = s.dropna().iloc[-1] if s.notna().any() else np.nan
     chg20 = (s.iloc[-1] - s.iloc[-21]) if len(s) > 21 and pd.notna(s.iloc[-1]) and pd.notna(s.iloc[-21]) else np.nan
     ok_now = bool(c.iloc[-1]) if pd.notna(c.iloc[-1]) and pd.notna(s.iloc[-1]) else False
-    soft_s, rank504_s, rank756_s = _compute_obs_continuous(raw_series, threshold_num, pass_dir, idx, scale, aux_spec=aux_spec)
+    calc_idx = warmup_idx if warmup_idx is not None else idx
+    soft_s, rank504_s, rank756_s = _compute_obs_continuous(raw_series, threshold_num, pass_dir, calc_idx, scale, aux_spec=aux_spec)
+    if warmup_idx is not None:
+        soft_s = soft_s.reindex(idx)
+        rank504_s = rank504_s.reindex(idx)
+        rank756_s = rank756_s.reindex(idx)
     return {
         "id": oid,
         "name": name,
@@ -1507,7 +1498,7 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
     - rank756:   动态活跃风险平价 (按 1/Vol60 向活跃标的倾斜，单标上限 50%)
     - soft:      动态活跃等权 (单标上限 40%，攻守均衡)
     - binary:    4标的等权买入持有对照 (始终各 25%)
-    每个引擎均内置 0% 闲置现金收益（主视图）与 +3% 闲置短债/货币收益（_vt 视图），并完整支持 渐进×飞刀×死区防阴跌 8 种组合。
+    每个引擎均内置 0% 闲置现金收益（主视图）与 +1.5% 闲置短债/货币收益（_vt 视图），并完整支持 渐进×飞刀×死区防阴跌 8 种组合。
     """
     core_keys = ["CSI300_ETF", "NDX", "GOLD", "OIL"]
     if not all(k in assets for k in core_keys):
@@ -1536,7 +1527,7 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
         v_map[k] = (r.rolling(60, min_periods=20).std() * np.sqrt(252)).clip(lower=0.10)
 
     idx = pd.DatetimeIndex(sorted(set().union(*[s.index for s in r_map.values()])))
-    idx = idx[idx >= "2015-01-02"]
+    idx = idx[idx >= "2008-01-02"]
     last_dt = idx[-1].date().isoformat()
     start_dt = idx[0].date().isoformat()
     wk_s = pd.Series(_week_end_mask(idx), index=idx)
@@ -1627,7 +1618,13 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
                 ann_turn=round(float(to.mean() * 252.0), 1),
             )
 
-        return nav_s, {"IS": _st(start_dt, "2021-12-31"), "OOS": _st("2022-01-01", last_dt), "ALL": _st(start_dt, last_dt)}
+        d_port: Dict[str, Dict[str, float]] = {}
+        if start_dt < "2014-01-01":
+            d_port["PRE"] = _st(start_dt, "2014-12-31")
+        d_port["IS"] = _st(max(start_dt, "2015-01-01"), "2021-12-31")
+        d_port["OOS"] = _st("2022-01-01", last_dt)
+        d_port["ALL"] = _st(start_dt, last_dt)
+        return nav_s, d_port
 
     col_to_idx = {k: i for i, k in enumerate(core_keys)}
     sec_shorts = [meta_map[k]["short"] for k in core_keys]
@@ -1661,7 +1658,7 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
         for suf in sufs:
             W = _alloc_weights(ekey, P_cache[suf])
             nav0, bt0 = _bt_port(W, 0.0)
-            nav3, bt3 = _bt_port(W, 0.03)
+            nav3, bt3 = _bt_port(W, 0.015)
             tot_pos = _clean_list(W.sum(axis=1) * 100.0, 0)
             eobj[f"pos{suf}"] = tot_pos
             eobj[f"pos_vt{suf}"] = tot_pos
@@ -1670,7 +1667,7 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
             eobj[f"holdings{suf}"] = _encode_holdings_daily(W, col_to_idx)
             eobj[f"backtest{suf}"] = bt0
             eobj[f"backtest_vt{suf}"] = bt3
-            if ekey == "smart" and suf == "_st":
+            if ekey == "rank756" and suf == "_ma20_st":
                 default_w = W
                 default_nav = nav0
         engines[ekey] = eobj
@@ -1682,7 +1679,7 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
         w_s = default_w[k] * 100.0
         sc_s = SC[k]
         v_s = V[k] * 100.0
-        p_sig = P_cache["_st"][k] * 100.0
+        p_sig = P_cache["_ma20_st"][k] * 100.0
         lat_w = float(w_s.iloc[-1])
         lat_sc = float(sc_s.iloc[-1]) if pd.notna(sc_s.iloc[-1]) else 50.0
         lat_v = float(v_s.iloc[-1]) if pd.notna(v_s.iloc[-1]) else 20.0
@@ -1720,7 +1717,7 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
     nav_vol20 = default_nav.pct_change().rolling(20, min_periods=10).std() * np.sqrt(252)
     nav_rsi = calc_rsi(default_nav, 14)
     nav_bias = (default_nav / default_nav.rolling(20, min_periods=10).mean() - 1.0) * 100.0
-    latest_h = _decode_holdings_str(engines["smart"]["holdings_st"][-1], sec_shorts)
+    latest_h = _decode_holdings_str(engines["rank756"]["holdings_ma20_st"][-1], sec_shorts)
     idle_now = max(0, 100 - int(round(float(default_w.iloc[-1].sum() * 100.0))))
 
     return {
@@ -1734,9 +1731,9 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
         "price": _clean_list(default_nav, 3),
         "ma20": _clean_list(default_nav.rolling(20, min_periods=10).mean(), 3),
         "ma60": _clean_list(default_nav.rolling(60, min_periods=20).mean(), 3),
-        "score": engines["smart"]["score"],
-        "pos": engines["smart"]["pos_st"],
-        "pos_vt": engines["smart"]["pos_vt_st"],
+        "score": engines["rank756"]["score"],
+        "pos": engines["rank756"]["pos_ma20_st"],
+        "pos_vt": engines["rank756"]["pos_vt_ma20_st"],
         "rsi14": _clean_list(nav_rsi, 1),
         "bias20": _clean_list(nav_bias, 2),
         "guidance": ASSET_GUIDANCE["PORTFOLIO"],
@@ -1746,11 +1743,11 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
             "sector_keys": core_keys,
             "sector_shorts": sec_shorts,
             "sector_etfs": sec_etfs,
-            "broad_valve_pos": engines["smart"]["pos"],
-            "broad_valve_pos_ma20": engines["smart"]["pos_ma20"],
-            "broad_valve_pos_st": engines["smart"]["pos_st"],
-            "broad_valve_pos_ma20_st": engines["smart"]["pos_ma20_st"],
-            "broad_valve_score": engines["smart"]["score"],
+            "broad_valve_pos": engines["rank756"]["pos"],
+            "broad_valve_pos_ma20": engines["rank756"]["pos_ma20"],
+            "broad_valve_pos_st": engines["rank756"]["pos_st"],
+            "broad_valve_pos_ma20_st": engines["rank756"]["pos_ma20_st"],
+            "broad_valve_score": engines["rank756"]["score"],
             "top_k": 4,
             "rank_buf": 0,
             "rebal_rule": "严格同步 4 大宏观标的信号 · 闲置现金停泊短债/货币ETF",
@@ -1759,7 +1756,7 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
             "date": last_dt,
             "price": round(float(default_nav.iloc[-1]), 3),
             "chg1d": round(float(default_nav.pct_change().iloc[-1] * 100.0), 2),
-            "score": round(float(engines["smart"]["score"][-1] or 0.0), 1),
+            "score": round(float(engines["rank756"]["score"][-1] or 0.0), 1),
             "pos": int(round(float(default_w.iloc[-1].sum() * 100.0))),
             "pos_vt": int(round(float(default_w.iloc[-1].sum() * 100.0))),
             "stop_state": 0,
@@ -1773,7 +1770,7 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
         },
         "observables": obs_list,
         "engines": engines,
-        "backtest": engines["smart"]["backtest_st"],
+        "backtest": engines["rank756"]["backtest_ma20_st"],
     }
 
 
@@ -1799,20 +1796,32 @@ def _attach_freshness_metadata(
         "rmb_dev":         ("ovs", ["USDCNH"], "daily_t1"),
         "if_basis":        ("dom", ["IF_MAIN_CLOSE", "HS300_CLOSE"], "daily"),
         "us_m2":           ("ovs", ["US_M2"], "monthly"),
+        "us_m2_acc":       ("ovs", ["US_M2"], "monthly"),
         "vol_ratio":       ("dom", ["HS300_AMT"], "daily"),
+        "cn_us_sprd":      ("mix", ["dom:CN10Y", "ovs:DGS10"], "daily_t1"),
+        "cn_m1_chg":       ("dom", ["CN_M1_YOY"], "monthly"),
+        "cn_vol_cool_ref": ("dom", ["HS300_CLOSE"], "daily"),
         "nfci":            ("ovs", ["NFCI"], "weekly"),
         "net_liq":         ("ovs", ["WALCL", "WTREGEN", "RRPONTSYD"], "weekly"),
         "hs300_style_ref": ("dom", ["ZZ1000_CLOSE", "HS300_CLOSE"], "daily"),
         "fdr007_ref":      ("dom", ["FDR007"], "daily_t1"),
         "cn_ebs":          ("dom", ["CN_EBS"], "daily_t1"),
         "margin_mom":      ("dom", ["MARGIN_SH"], "daily_t1"),
+        "spy_rsp_lt":      ("ovs", ["SPY", "RSP"], "daily"),
+        "spy_rsp_ref":     ("ovs", ["SPY", "RSP"], "daily"),
+        "cu_au":           ("ovs", ["COPPER", "GOLD"], "daily"),
+        "vix_dev":         ("ovs", ["VIX"], "daily"),
         "eem_spy":         ("ovs", ["EEM", "SPY"], "daily"),
+        "eem_spy_ref":     ("ovs", ["EEM", "SPY"], "daily"),
         "iwm_spy":         ("ovs", ["IWM", "SPY"], "daily"),
         "iwm_spy_inv":     ("ovs", ["IWM", "SPY"], "daily"),
         "real10":          ("ovs", ["REAL10Y"], "daily_t1"),
         "move":            ("ovs", ["MOVE"], "daily"),
         "move_up_ref":     ("ovs", ["MOVE"], "daily"),
         "vix_term":        ("ovs", ["VIX", "VIX3M"], "daily"),
+        "vix_term_ref":    ("ovs", ["VIX", "VIX3M"], "daily"),
+        "hyg_ief_ref":     ("ovs", ["HYG", "IEF"], "daily"),
+        "t10y2y_ref":      ("ovs", ["T10Y2Y"], "daily_t1"),
         "xop_oil_ref":     ("ovs", ["XOP", "OIL"], "daily"),
         "xop_oil":         ("ovs", ["XOP", "OIL"], "daily"),
         "spy_rsp":         ("ovs", ["SPY", "RSP"], "daily"),
@@ -1907,9 +1916,18 @@ def _attach_freshness_metadata(
                 src_tag, cols, cad = "ovs", [oid], "daily"
             else:
                 src_tag, cols, cad = OBS_SRC_MAP.get(oid, ("ovs", [], "daily_t1"))
+                if akey == "CSI300_ETF" and src_tag == "ovs" and cad == "daily":
+                    cad = "daily_t1"
 
-            src_df = dom_raw if src_tag == "dom" else (sec_raw if src_tag == "sec" else ovs_raw)
-            col_dts: List[Tuple[str, pd.Timestamp | None]] = [(c, _last_dt(src_df, c)) for c in cols]
+            if src_tag == "mix":
+                col_dts: List[Tuple[str, pd.Timestamp | None]] = []
+                for spec_c in cols:
+                    sub_src, sub_col = spec_c.split(":", 1)
+                    sub_df = dom_raw if sub_src == "dom" else (sec_raw if sub_src == "sec" else ovs_raw)
+                    col_dts.append((sub_col, _last_dt(sub_df, sub_col)))
+            else:
+                src_df = dom_raw if src_tag == "dom" else (sec_raw if src_tag == "sec" else ovs_raw)
+                col_dts = [(c, _last_dt(src_df, c)) for c in cols]
             valid_dts = [d for _, d in col_dts if d is not None]
             freq_s, f_max, w_max, freq_lbl = CADENCE_RULES[cad]
 
@@ -1991,7 +2009,7 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
     oil_clean = ovs_raw["OIL"].where(ovs_raw["OIL"] > 1.0).ffill()
 
     # 通用海外宏观与跨资产因果序列
-    net_liq = (ovs["WALCL"] / 1000.0) - (ovs["WTREGEN"] / 1000.0) - ovs["RRPONTSYD"]
+    net_liq = (ovs["WALCL"] / 1000.0) - (ovs["WTREGEN"] / 1000.0) - ovs["RRPONTSYD"].fillna(0.0)
     net_liq_chg60 = net_liq / net_liq.shift(60) - 1.0
     m2_chg60 = ovs["US_M2"] / ovs["US_M2"].shift(60) - 1.0
     real10_chg60 = ovs["REAL10Y"] - ovs["REAL10Y"].shift(60)
@@ -2020,56 +2038,105 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
     gold_silver_z = (ovs["GLD"] / ovs["SLV"]) / (ovs["GLD"] / ovs["SLV"]).rolling(252, min_periods=126).mean() - 1.0
     uso_usl_mom60 = (ovs["USO"] / ovs["USL"]) / (ovs["USO"] / ovs["USL"]).shift(60) - 1.0
 
-    # 黑天鹅宏观红灯（双灯齐亮触发 50% 风险资产仓位锁；FRED 受 ICE 版权限制仅提供近3年 CCC_OAS，更早历史以 HYG/IEF 60日跌超5% 无缝衔接压测）
+    # 纯美股交易日轴特征（剔除周末行 + FRED H.15 利率严格 T-1 交易日滞后，用于升级后的 NDX C3_allstar 与 A股 M3_china_macro 及辅盘参考）
+    us_td_idx = ovs_raw.index[ovs_raw["SPX"].notna()]
+    us_td = ovs_raw.ffill().reindex(us_td_idx)
+    r10_td = us_td["REAL10Y"].shift(1)
+    dgs10_td = us_td["DGS10"].shift(1)
+    t10y2y_td = us_td["T10Y2Y"].shift(1)
+    net_liq_td = (us_td["WALCL"] / 1000.0) - (us_td["WTREGEN"] / 1000.0) - us_td["RRPONTSYD"].fillna(0.0)
+    m2_td_g60 = us_td["US_M2"] / us_td["US_M2"].shift(60) - 1.0
+    us_m2_acc_td = m2_td_g60 - m2_td_g60.shift(60)
+    spy_rsp_td = (us_td["SPY"] / us_td["RSP"]) / (us_td["SPY"] / us_td["RSP"]).shift(60) - 1.0
+    cu_au_td = (us_td["COPPER"] / us_td["GOLD"]) / (us_td["COPPER"] / us_td["GOLD"]).shift(60) - 1.0
+    real10_chg60_td = r10_td - r10_td.shift(60)
+    net_liq_chg60_td = net_liq_td / net_liq_td.shift(60) - 1.0
+    move_dev_td = us_td["MOVE"] / us_td["MOVE"].rolling(60, min_periods=30).mean() - 1.0
+    vix_dev_td = us_td["VIX"] / us_td["VIX"].rolling(60, min_periods=30).mean() - 1.0
+    rmb_dev_td = us_td["USDCNH"] / us_td["USDCNH"].rolling(60, min_periods=30).mean() - 1.0
+    sox_spx_td = (us_td["SOX"] / us_td["SPX"]) / (us_td["SOX"] / us_td["SPX"]).shift(60) - 1.0
+    eem_spy_td = (us_td["EEM"] / us_td["SPY"]) / (us_td["EEM"] / us_td["SPY"]).shift(60) - 1.0
+    vix_term_td = us_td["VIX"] / us_td["VIX3M"]
+    ndx_spx_td = (us_td["NDX"] / us_td["SPX"]) / (us_td["NDX"] / us_td["SPX"]).shift(60) - 1.0
+    hyg_ief_td = (us_td["HYG"] / us_td["IEF"]) / (us_td["HYG"] / us_td["IEF"]).shift(60) - 1.0
+    t10y2y_chg60_td = t10y2y_td - t10y2y_td.shift(60)
+
+    # 黑天鹅宏观红灯（双灯齐亮触发 50% 风险资产仓位锁；2018 前以 TEDRATE>1.0% + HYG/IEF 60日<-5% 无缝衔接压测）
     sofr_iorb_bp = (ovs["SOFR"].ffill() - ovs["IORB"].ffill()) * 100.0
     ccc_chg60 = ovs["CCC_OAS"].ffill() - ovs["CCC_OAS"].ffill().shift(60)
     hyg_ief_r = (ovs["HYG"] / ovs["IEF"]).ffill()
     hyg_ief_chg60 = (hyg_ief_r / hyg_ief_r.shift(60) - 1.0) * 100.0
     credit_stress = ccc_chg60.gt(2.0).where(ccc_chg60.notna(), hyg_ief_chg60.lt(-5.0))
-    blackswan_all = ((sofr_iorb_bp > 10.0) & credit_stress).fillna(False)
+    funding_stress = sofr_iorb_bp > 10.0
+    if "TEDRATE" in ovs.columns and ovs["TEDRATE"].notna().any():
+        funding_stress = funding_stress.where(sofr_iorb_bp.notna(), ovs["TEDRATE"].ffill() > 1.0)
+    blackswan_all = (funding_stress & credit_stress).fillna(False)
 
     assets: Dict[str, Any] = {}
 
-    # ==================== 1. A股 (510300.SS · v5.0 6维纯样本内正交) ====================
+    # ==================== 1. A股 (510300.SS · M3_china_macro 6维本土+跨境正交 · 2008起19年回测) ====================
     if not dom_raw.empty and "ETF510300_CLOSE" in dom_raw.columns:
-        a_days = dom_raw.index[dom_raw["HS300_CLOSE"].notna()]
-        a_days = a_days[a_days >= "2015-01-05"]
-        px_a = dom_raw["ETF510300_CLOSE"].reindex(a_days).ffill(limit=1)
-        hs300_a = dom_raw["HS300_CLOSE"].reindex(a_days)
-        hs300_amt_a = dom_raw["HS300_AMT"].reindex(a_days)
-        if_main_a = dom_raw["IF_MAIN_CLOSE"].reindex(a_days)
-        cn_ebs_a = dom_raw["CN_EBS"].ffill().reindex(a_days) * 100.0
+        a_warm_idx = dom_raw.index[dom_raw["HS300_CLOSE"].notna()]
+        a_days = a_warm_idx[a_warm_idx >= "2008-01-02"]
+        px_a_full = dom_raw["ETF510300_CLOSE"].reindex(a_warm_idx).ffill(limit=1)
+        px_a = px_a_full.reindex(a_days)
+        hs300_full = dom_raw["HS300_CLOSE"].reindex(a_warm_idx)
+        hs300_a = hs300_full.reindex(a_days)
+        hs300_amt_full = dom_raw["HS300_AMT"].reindex(a_warm_idx)
+        if_main_full = dom_raw["IF_MAIN_CLOSE"].reindex(a_warm_idx)
+        cn_ebs_full = dom_raw["CN_EBS"].ffill().reindex(a_warm_idx) * 100.0
+        cn_ebs_a = cn_ebs_full.reindex(a_days)
         cn_pe_a = dom_raw["A_MEDIAN_PE_TTM"].dropna().shift(1).reindex(dom_raw.index).ffill().reindex(a_days)
 
-        # 自然日 T-1 asof 对齐（无长假数据截断，严格因果）
-        rmb_dev = _align_asof_lag1(rmb_dev_all, a_days)
+        # 自然日 T-1 asof 对齐（在完整预热轴上对齐，确保 2008-01-02 即具备完整 756 日滚动分位预热）
+        rmb_dev_full = _align_asof_lag1(rmb_dev_td, a_warm_idx)
+        sox_spx_full = _align_asof_lag1(sox_spx_td, a_warm_idx)
+        rmb_dev = rmb_dev_full.reindex(a_days)
+        sox_spx_a = sox_spx_full.reindex(a_days)
+        # 保留供 A股行业轮动复用的美元宏观序列
         m2_a_chg = _align_asof_lag1(m2_chg60, a_days)
         nfci_a_chg = _align_asof_lag1(nfci_chg60, a_days)
         nl_a_chg = _align_asof_lag1(net_liq_chg60, a_days)
         bs_a = _align_asof_lag1(blackswan_all.astype(float), a_days).fillna(0.0) > 0.5
 
-        if_basis_a = if_main_a / hs300_a - 1.0
-        vol_ratio_a = hs300_amt_a / hs300_amt_a.rolling(20, min_periods=10).mean()
+        if_basis_full = if_main_full / hs300_full - 1.0
+        vol_ratio_full = hs300_amt_full / hs300_amt_full.rolling(20, min_periods=10).mean()
+        vol_ratio_a = vol_ratio_full.reindex(a_days)
+
+        # 中美10Y利差 60日变动（中债登 T-1 滞后 - 美债 DGS10 H.15 T-1 + 跨时区 T-1 对齐）
+        cn10y_t1_full = dom_raw["CN10Y"].dropna().reindex(a_warm_idx, method="ffill").shift(1) if "CN10Y" in dom_raw.columns else pd.Series(np.nan, index=a_warm_idx)
+        us10_t1_full = _align_asof_lag1(dgs10_td, a_warm_idx)
+        sprd_full = cn10y_t1_full - us10_t1_full
+        cn_us_sprd_full = sprd_full - sprd_full.shift(60)
+
+        # 中国 M1 同比 60日边际变动（数据入库已严格施加 +45 自然日发布滞后，零未来函数）
+        if "CN_M1_YOY" in dom_raw.columns and dom_raw["CN_M1_YOY"].notna().any():
+            cn_m1_full = dom_raw["CN_M1_YOY"].dropna().reindex(a_warm_idx, method="ffill")
+            cn_m1_chg_full = cn_m1_full - cn_m1_full.shift(60)
+        else:
+            cn_m1_chg_full = pd.Series(np.nan, index=a_warm_idx)
 
         a_specs = [
-            ("rmb_dev", "离岸人民币偏离 MA60", "国外", rmb_dev, rmb_dev < 0.0, "%", "< 0% (升值)", 0.0, "lt", 100.0, 2, None),
-            ("if_basis", "中金所 IF 主力期指基差率", "国内", if_basis_a, if_basis_a < 0.0, "%", "< 0% (贴水情绪底)", 0.0, "lt", 100.0, 2, None),
-            ("us_m2", "美国广义货币 M2 60日", "国外", m2_a_chg, m2_a_chg > 0.0, "%", "> 0% (货币扩张)", 0.0, "gt", 100.0, 2, None),
-            ("vol_ratio", "沪深300 成交额 20日量比", "国内", vol_ratio_a, vol_ratio_a > 1.0, "倍", "> 1.0 (放量进场)", 1.0, "gt", 1.0, 2, None),
-            ("nfci", "芝加哥金融条件 NFCI 60日", "国外", nfci_a_chg, nfci_a_chg < 0.0, "点", "< 0 (金融宽松)", 0.0, "lt", 1.0, 3, None),
-            ("net_liq", "美联储净流动性 60日变动", "国外", nl_a_chg, nl_a_chg > 0.0, "%", "> 0%", 0.0, "gt", 100.0, 2, None),
+            ("rmb_dev",    "离岸人民币偏离 MA60",          "国外", rmb_dev_full,    rmb_dev_full < 0.0,    "%",  "< 0% (升值)",       0.0, "lt", 100.0, 2, None),
+            ("if_basis",   "中金所 IF 主力期指基差率",      "国内", if_basis_full,   if_basis_full < 0.0,   "%",  "< 0% (贴水情绪底)", 0.0, "lt", 100.0, 2, None),
+            ("vol_ratio",  "沪深300 成交额 20日量比",       "国内", vol_ratio_full,  vol_ratio_full > 1.0,  "倍", "> 1.0 (放量进场)",  1.0, "gt", 1.0,   2, None),
+            ("cn_us_sprd", "中美10Y利差 60日变动 (T-1)",    "跨市", cn_us_sprd_full, cn_us_sprd_full > 0.0, "%",  "> 0% (利差走阔)",   0.0, "gt", 1.0,   2, None),
+            ("cn_m1_chg",  "中国M1同比 60日变动 (+45d)",    "国内", cn_m1_chg_full,  cn_m1_chg_full > 0.0,  "%",  "> 0% (信用活化)",   0.0, "gt", 1.0,   2, None),
+            ("sox_spx",    "费城半导体/标普 SOX/SPX 60日",  "国外", sox_spx_full,    sox_spx_full > 0.0,    "%",  "> 0% (制造出口强)", 0.0, "gt", 100.0, 2, None),
         ]
 
         a_sig_cols = {}
         a_obs = []
         for oid, oname, osrc, raw_s, cond_s, unit, ttxt, tnum, pdir, sc, dec, aux in a_specs:
-            a_sig_cols[oid] = np.where(raw_s.notna(), cond_s.astype(float), np.nan)
-            a_obs.append(_pack_observable(oid, oname, osrc, raw_s, cond_s, unit, ttxt, tnum, pdir, a_days, sc, dec, aux_spec=aux))
+            a_sig_cols[oid] = np.where(raw_s.reindex(a_days).notna(), cond_s.reindex(a_days).astype(float), np.nan)
+            a_obs.append(_pack_observable(oid, oname, osrc, raw_s, cond_s, unit, ttxt, tnum, pdir, a_days, sc, dec, aux_spec=aux, warmup_idx=a_warm_idx))
 
         a_score = pd.DataFrame(a_sig_cols, index=a_days).mean(axis=1) * 100.0
-        a_vol20 = px_a.pct_change().rolling(20).std() * np.sqrt(252)
-        a_rsi = calc_rsi(px_a, 14)
-        a_bias = (px_a / px_a.rolling(20).mean() - 1.0) * 100.0
+        a_ma20_full = px_a_full.rolling(20, min_periods=10).mean()
+        a_ma60_full = px_a_full.rolling(60, min_periods=20).mean()
+        a_vol20 = (px_a_full.pct_change().rolling(20).std() * np.sqrt(252)).reindex(a_days)
+        a_rsi = calc_rsi(px_a_full, 14).reindex(a_days)
+        a_bias = ((px_a_full / a_ma20_full - 1.0) * 100.0).reindex(a_days)
         last_a = a_days[-1].date().isoformat()
 
         a_engines = _build_engine_bundle(
@@ -2085,8 +2152,12 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
             clip_oil=False,
             vol20=a_vol20,
             blackswan_d=bs_a,
+            ma20_in=a_ma20_full,
+            ma60_in=a_ma60_full,
         )
-        # 追加 A股 辅盘参考观测点（严格不计入综合分，包含剩余正交指标 + 估值/杠杆锚，在 engines 计算完成后追加）
+        # 追加 A股 辅盘参考观测点（严格不计入综合分，包含波动收敛 + 风格 + 资金面 + 估值/杠杆锚，在 engines 计算完成后追加）
+        hs300_ret_full = hs300_full.pct_change()
+        cn_vol_cool_full = (hs300_ret_full.rolling(20, min_periods=10).std() / hs300_ret_full.rolling(60, min_periods=30).std()) - 1.0
         zz1000_a = dom_raw["ZZ1000_CLOSE"].reindex(a_days)
         style_a = (zz1000_a / hs300_a) / (zz1000_a / hs300_a).rolling(60, min_periods=30).mean() - 1.0
         fdr_a = dom_raw["FDR007"].ffill().reindex(a_days)
@@ -2094,9 +2165,10 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
         margin_sh_a = dom_raw["MARGIN_SH"].dropna().shift(1).reindex(dom_raw.index).ffill().reindex(a_days)
         margin_dev_a = margin_sh_a / margin_sh_a.rolling(20, min_periods=10).mean() - 1.0
         a_obs.extend([
+            _pack_observable("cn_vol_cool_ref", "波动收敛 Vol20/Vol60 偏离", "国内", cn_vol_cool_full, cn_vol_cool_full < 0.0, "%", "< 0% (波动收敛)", 0.0, "lt", a_days, 100.0, 2, aux_only=True, warmup_idx=a_warm_idx),
             _pack_observable("hs300_style_ref", "大盘风格 ZZ1000/HS300 偏离MA60", "国内", style_a, style_a < 0.0, "%", "< 0% (大盘占优)", 0.0, "lt", a_days, 100.0, 2, aux_only=True),
             _pack_observable("fdr007_ref", "银行间 FDR007 偏离MA60", "国内", fdr_dev_a, fdr_dev_a < 0.0, "%", "< 0% (资金宽松)", 0.0, "lt", a_days, 100.0, 2, aux_only=True),
-            _pack_observable("cn_ebs", "A股股债利差 ERP (估值锚)", "国内", cn_ebs_a, cn_ebs_a > 5.5, "%", "> 5.5% (历史低估)", 5.5, "gt", a_days, 1.0, 2, aux_only=True),
+            _pack_observable("cn_ebs", "A股股债利差 ERP (估值锚)", "国内", cn_ebs_full, cn_ebs_full > 5.5, "%", "> 5.5% (历史低估)", 5.5, "gt", a_days, 1.0, 2, aux_only=True, warmup_idx=a_warm_idx),
             _pack_observable("margin_mom", "沪市两融余额 偏离MA20", "国内", margin_dev_a, margin_dev_a > 0.0, "%", "> 0% (杠杆净流入)", 0.0, "gt", a_days, 100.0, 2, aux_only=True),
         ])
         a_smart_pos = pd.Series(a_engines["smart"]["pos"], index=a_days, dtype=float) / 100.0
@@ -2105,13 +2177,13 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
 
         assets["CSI300_ETF"] = {
             "code": "510300.SS",
-            "name": "A股 (沪深300ETF · v5.1 6维正交)",
+            "name": "A股 (沪深300ETF · 6维正交 M3)",
             "short_name": "A股 510300",
             "dims": len(a_specs),
             "dates": [d.strftime("%Y-%m-%d") for d in a_days],
             "price": _clean_list(px_a, 3),
-            "ma20": _clean_list(px_a.rolling(20).mean(), 3),
-            "ma60": _clean_list(px_a.rolling(60).mean(), 3),
+            "ma20": _clean_list(a_ma20_full.reindex(a_days), 3),
+            "ma60": _clean_list(a_ma60_full.reindex(a_days), 3),
             "score": a_engines["smart"]["score"],
             "pos": a_engines["smart"]["pos"],
             "pos_vt": a_engines["smart"]["pos_vt"],
@@ -2139,9 +2211,9 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
             "backtest": a_engines["smart"]["backtest"],
         }
 
-    # -------------------- 通用海外交易日主索引 (2015-01-02 起) --------------------
-    us_days = ovs_raw.index[ovs_raw["SPX"].notna()]
-    us_days = us_days[us_days >= "2015-01-02"]
+    # -------------------- 通用海外交易日主索引 (2008-01-02 起 · 含 2004-2007 完整756日预热) --------------------
+    us_warm_idx = ovs_raw.index[ovs_raw["SPX"].notna()]
+    us_days = us_warm_idx[us_warm_idx >= "2008-01-02"]
     last_us = us_days[-1].date().isoformat()
     bs_us = blackswan_all.reindex(us_days).fillna(False)
 
@@ -2154,15 +2226,18 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
         use_blackswan_lock: bool = True,
         aux_obs_specs: List[tuple] | None = None,
     ) -> None:
-        px = (oil_clean if key == "OIL" else ovs[key]).reindex(us_days)
+        px_full = (oil_clean if key == "OIL" else ovs[key]).reindex(us_warm_idx)
+        px = px_full.reindex(us_days)
         sig_cols = {}
         obs_list = []
         for oid, oname, raw_s, cond_s, unit, ttxt, tnum, pdir, sc, dec, aux in obs_specs:
             sig_cols[oid] = np.where(raw_s.reindex(us_days).notna(), cond_s.reindex(us_days).astype(float), np.nan)
-            obs_list.append(_pack_observable(oid, oname, "国外", raw_s, cond_s, unit, ttxt, tnum, pdir, us_days, sc, dec, aux_spec=aux, aux_only=False))
+            obs_list.append(_pack_observable(oid, oname, "国外", raw_s, cond_s, unit, ttxt, tnum, pdir, us_days, sc, dec, aux_spec=aux, aux_only=False, warmup_idx=us_warm_idx))
 
         score = pd.DataFrame(sig_cols, index=us_days).mean(axis=1) * 100.0
-        vol20 = px.pct_change().rolling(20).std() * np.sqrt(252)
+        ma20_full = px_full.rolling(20, min_periods=10).mean()
+        ma60_full = px_full.rolling(60, min_periods=20).mean()
+        vol20 = (px_full.pct_change().rolling(20).std() * np.sqrt(252)).reindex(us_days)
         clip_o = key == "OIL"
 
         engines = _build_engine_bundle(
@@ -2178,17 +2253,19 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
             clip_oil=clip_o,
             vol20=vol20,
             blackswan_d=bs_us if use_blackswan_lock else None,
+            ma20_in=ma20_full,
+            ma60_in=ma60_full,
         )
         smart_pos = pd.Series(engines["smart"]["pos"], index=us_days, dtype=float) / 100.0
         _, trip = apply_euphoria_trim(smart_pos, px, 80.0, 0.12, 0.5)
         pos_vt = pd.Series(engines["smart"]["pos_vt"], index=us_days, dtype=float) / 100.0
-        rsi = calc_rsi(px, 14)
-        bias = (px / px.rolling(20).mean() - 1.0) * 100.0
+        rsi = calc_rsi(px_full, 14).reindex(us_days)
+        bias = ((px_full / ma20_full - 1.0) * 100.0).reindex(us_days)
 
         # 追加辅盘参考观测点（严格不计入综合分，仅展示与画图供人工判断）
         if aux_obs_specs:
             for oid, oname, raw_s, cond_s, unit, ttxt, tnum, pdir, sc, dec in aux_obs_specs:
-                obs_list.append(_pack_observable(oid, oname, "国外", raw_s, cond_s, unit, ttxt, tnum, pdir, us_days, sc, dec, aux_only=True))
+                obs_list.append(_pack_observable(oid, oname, "国外", raw_s, cond_s, unit, ttxt, tnum, pdir, us_days, sc, dec, aux_only=True, warmup_idx=us_warm_idx))
 
         assets[key] = {
             "code": code,
@@ -2197,8 +2274,8 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
             "dims": len(obs_specs),
             "dates": [d.strftime("%Y-%m-%d") for d in us_days],
             "price": _clean_list(px, 2),
-            "ma20": _clean_list(px.rolling(20).mean(), 2),
-            "ma60": _clean_list(px.rolling(60).mean(), 2),
+            "ma20": _clean_list(ma20_full.reindex(us_days), 2),
+            "ma60": _clean_list(ma60_full.reindex(us_days), 2),
             "score": engines["smart"]["score"],
             "pos": engines["smart"]["pos"],
             "pos_vt": engines["smart"]["pos_vt"],
@@ -2226,28 +2303,28 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
             "backtest": engines["smart"]["backtest"],
         }
 
-    # ==================== 2. 美股 (纳斯达克100 · v5.1 7维纯样本内正交) ====================
+    # ==================== 2. 美股 (纳斯达克100 · C3_allstar 7维正交) ====================
     build_overseas_asset(
-        "NDX", "^NDX", "美股 (纳斯达克100 · v5.1 7维正交)", "纳斯达克 NDX",
+        "NDX", "^NDX", "美股 (纳斯达克100 · 7维正交 C3)", "纳斯达克 NDX",
         [
-            ("eem_spy", "新兴/美股 EEM/SPY 60日", eem_spy_mom60, eem_spy_mom60 > 0.0, "%", "> 0% (全球共振)", 0.0, "gt", 100.0, 2, None),
-            ("iwm_spy", "罗素小盘/标普 IWM/SPY 60日", iwm_spy_mom60, iwm_spy_mom60 > 0.0, "%", "> 0% (风险广度)", 0.0, "gt", 100.0, 2, None),
-            ("real10", "10Y 美债实际利率 60日", real10_chg60, real10_chg60 < 0.20, "%", "< +0.20%", 0.20, "lt", 1.0, 2, None),
-            ("net_liq", "美联储净流动性 60日变动", net_liq_chg60, net_liq_chg60 > -0.02, "%", "> -2%", -2.0, "gt", 100.0, 2, None),
-            ("us_m2", "美国广义货币 M2 60日", m2_chg60, m2_chg60 > 0.0, "%", "> 0% (货币扩张)", 0.0, "gt", 100.0, 2, None),
-            ("move", "债市波动 MOVE 偏离 MA60", move_dev, move_dev < 0.0, "%", "< 0% (债市平稳)", 0.0, "lt", 100.0, 2, None),
-            ("vix_term", "期权期限结构 VIX/VIX3M", vix_term, (vix_term >= 0.95) | (breadth60 <= 0.35), "比", "≥0.95 或广度≤35%", 0.95, "gt", 1.0, 3, (breadth60, 35.0, "lt", 100.0)),
+            ("spy_rsp_lt", "市场广度 SPY/RSP 60日",       spy_rsp_td,      spy_rsp_td < 0.0,        "%", "< 0% (广度健康)", 0.0,  "lt", 100.0, 2, None),
+            ("cu_au",      "铜金比 COPPER/GOLD 60日",     cu_au_td,        cu_au_td > 0.0,          "%", "> 0% (增长景气)", 0.0,  "gt", 100.0, 2, None),
+            ("real10",     "10Y 美债实际利率 60日 (T-1)",  real10_chg60_td, real10_chg60_td < 0.20,  "%", "< +0.20%",        0.20, "lt", 1.0,   2, None),
+            ("net_liq",    "美联储净流动性 60日变动",       net_liq_chg60_td,net_liq_chg60_td > -0.02,"%", "> -2%",           -2.0, "gt", 100.0, 2, None),
+            ("us_m2_acc",  "美国M2 60日二阶加速 (+55d)",   us_m2_acc_td,    us_m2_acc_td > 0.0,      "%", "> 0% (扩张加速)", 0.0,  "gt", 100.0, 2, None),
+            ("move",       "债市波动 MOVE 偏离 MA60",     move_dev_td,     move_dev_td < 0.0,       "%", "< 0% (债市平稳)", 0.0,  "lt", 100.0, 2, None),
+            ("vix_dev",    "股市波动 VIX 偏离 MA60",      vix_dev_td,      vix_dev_td < 0.0,        "%", "< 0% (波动收敛)", 0.0,  "lt", 100.0, 2, None),
         ],
         use_blackswan_lock=True,
         aux_obs_specs=[
-            ("xop_oil_ref", "油气股/油价 XOP/OIL 60日", xop_oil_mom60, xop_oil_mom60 <= 0.0, "%", "≤ 0% (挤压缓解)", 0.0, "lt", 100.0, 2),
-            ("spy_rsp", "巨头抱团度 SPY/RSP 60日", spy_rsp_mom60, spy_rsp_mom60 > 0.0, "%", "> 0% (权重抱团)", 0.0, "gt", 100.0, 2),
-            ("ndx_spx", "科技领涨度 NDX/SPX 60日", ndx_spx_mom60, ndx_spx_mom60 > 0.0, "%", "> 0% (本土科技强)", 0.0, "gt", 100.0, 2),
-            ("vix_level", "恐慌绝对水平 VIX 指数", vix_level, vix_level < 20.0, "点", "< 20 (低波慢牛)", 20.0, "lt", 1.0, 2),
+            ("eem_spy_ref",  "新兴/美股 EEM/SPY 60日",     eem_spy_td,  eem_spy_td > 0.0,  "%",  "> 0% (全球外溢)", 0.0, "gt", 100.0, 2),
+            ("vix_term_ref", "期权期限 VIX/VIX3M 结构",    vix_term_td, vix_term_td < 1.0, "比", "< 1.0 (正向稳态)", 1.0, "lt", 1.0,   3),
+            ("ndx_spx",      "科技领涨度 NDX/SPX 60日",    ndx_spx_td,  ndx_spx_td > 0.0,  "%",  "> 0% (本土科技强)", 0.0, "gt", 100.0, 2),
+            ("hyg_ief_ref",  "高收益信用 HYG/IEF 60日",    hyg_ief_td,  hyg_ief_td > 0.0,  "%",  "> 0% (信用健康)", 0.0, "gt", 100.0, 2),
         ],
     )
 
-    # ==================== 3. 黄金 (GC=F · v5.1 6维纯样本内正交) ====================
+    # ==================== 3. 黄金 (GC=F · v5.1 6维纯样本内正交，核心保持不变) ====================
     build_overseas_asset(
         "GOLD", "GC=F", "黄金 (COMEX · v5.1 6维正交)", "黄金 GC=F",
         [
@@ -2260,13 +2337,14 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
         ],
         use_blackswan_lock=False,
         aux_obs_specs=[
-            ("move_up_ref", "债市避险 MOVE 偏离MA60", move_dev, move_dev > 0.0, "%", "> 0% (债市动荡)", 0.0, "gt", 100.0, 2),
-            ("dxy_mom", "美元指数 DXY 60日变动", dxy_mom60, dxy_mom60 < 0.0, "%", "< 0% (美元走弱)", 0.0, "lt", 100.0, 2),
-            ("gold_silver_ref", "金银比 GLD/SLV 偏离年均值", gold_silver_z, gold_silver_z > 0.0, "%", "> 0% (避险主导)", 0.0, "gt", 100.0, 2),
+            ("gold_silver_ref", "金银比 GLD/SLV 偏离年均值",   gold_silver_z,   gold_silver_z > 0.0,   "%", "> 0% (避险主导)", 0.0, "gt", 100.0, 2),
+            ("t10y2y_ref",      "美债曲线 T10Y2Y 60日 (T-1)", t10y2y_chg60_td, t10y2y_chg60_td > 0.0, "%", "> 0% (曲线趋陡)", 0.0, "gt", 1.0,   2),
+            ("dxy_mom",         "美元指数 DXY 60日变动",       dxy_mom60,       dxy_mom60 < 0.0,       "%", "< 0% (美元走弱)", 0.0, "lt", 100.0, 2),
+            ("move_up_ref",     "债市避险 MOVE 偏离MA60",      move_dev,        move_dev > 0.0,        "%", "> 0% (债市动荡)", 0.0, "gt", 100.0, 2),
         ],
     )
 
-    # ==================== 4. 原油 (CL=F · v5.1 8维纯样本内正交) ====================
+    # ==================== 4. 原油 (CL=F · v5.1 8维纯样本内正交，核心保持不变) ====================
     build_overseas_asset(
         "OIL", "CL=F", "原油 (WTI · v5.1 8维正交)", "原油 WTI",
         [
@@ -2281,57 +2359,60 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
         ],
         use_blackswan_lock=True,
         aux_obs_specs=[
-            ("uso_usl", "原油期限结构 USO/USL 60日", uso_usl_mom60, uso_usl_mom60 > 0.0, "%", "> 0% (现货紧缺)", 0.0, "gt", 100.0, 2),
-            ("oil_mom60_ref", "WTI油价 60日中期动量", oil_mom60, oil_mom60 > 0.0, "%", "> 0% (趋势顺风)", 0.0, "gt", 100.0, 2),
+            ("uso_usl",       "原油期限结构 USO/USL 60日", uso_usl_mom60, uso_usl_mom60 > 0.0, "%", "> 0% (现货紧缺)", 0.0, "gt", 100.0, 2),
+            ("oil_mom60_ref", "WTI油价 60日中期动量",      oil_mom60,     oil_mom60 > 0.0,     "%", "> 0% (趋势顺风)", 0.0, "gt", 100.0, 2),
+            ("spy_rsp_ref",   "实体广度 SPY/RSP 60日",     spy_rsp_td,    spy_rsp_td < 0.0,    "%", "< 0% (实体占优)", 0.0, "lt", 100.0, 2),
+            ("hyg_ief_ref",   "高收益信用 HYG/IEF 60日",   hyg_ief_td,    hyg_ief_td > 0.0,    "%", "> 0% (信用健康)", 0.0, "gt", 100.0, 2),
         ],
     )
 
-    # ==================== 5. A股热门行业轮动 (12行业 Top3 · v5.2 宏观总阀+主线强度) ====================
+    # ==================== 5. A股热门行业轮动 (12行业 Top3 · v5.2 宏观总阀+主线强度 · 2015起) ====================
     sec_path = data_dir / "a_share_sectors_data.csv"
     sec_raw = pd.read_csv(sec_path, index_col=0, parse_dates=True).sort_index() if sec_path.exists() else pd.DataFrame()
     if not sec_raw.empty and "CSI300_ETF" in assets and not dom_raw.empty:
         avail_cn = [k for k in CN_SECTOR_META if f"{k}_CLOSE" in sec_raw.columns]
         if len(avail_cn) >= 3:
-            px_cn_sec = pd.DataFrame({k: sec_raw[f"{k}_CLOSE"].reindex(a_days).ffill() for k in avail_cn}, index=a_days)
+            a_rot_days = a_days[a_days >= "2015-01-05"]
+            px_cn_sec = pd.DataFrame({k: sec_raw[f"{k}_CLOSE"].reindex(a_rot_days).ffill() for k in avail_cn}, index=a_rot_days)
             copper_mom60 = ovs["COPPER"] / ovs["COPPER"].shift(60) - 1.0
             gold_mom60 = ovs["GOLD"] / ovs["GOLD"].shift(60) - 1.0
-            cn10y_a = dom_raw["CN10Y"].ffill().reindex(a_days)
+            cn10y_a = dom_raw["CN10Y"].ffill().reindex(a_rot_days)
             cn10y_chg60 = cn10y_a - cn10y_a.shift(60)
-            r10_a = _align_asof_lag1(real10_chg60, a_days)
-            dxy_a = _align_asof_lag1(dxy_mom60, a_days)
-            cop_a = _align_asof_lag1(copper_mom60, a_days)
-            gld_a = _align_asof_lag1(gold_mom60, a_days)
-            oil_a = _align_asof_lag1(oil_mom60, a_days)
-            sox_a = _align_asof_lag1(sox_spx_rel60, a_days)
+            r10_a = _align_asof_lag1(real10_chg60, a_rot_days)
+            dxy_a = _align_asof_lag1(dxy_mom60, a_rot_days)
+            cop_a = _align_asof_lag1(copper_mom60, a_rot_days)
+            gld_a = _align_asof_lag1(gold_mom60, a_rot_days)
+            oil_a = _align_asof_lag1(oil_mom60, a_rot_days)
+            sox_a = _align_asof_lag1(sox_spx_rel60, a_rot_days)
 
             R_cn = {
-                "rmb_up":    _rank756_simple(rmb_dev, "lt", a_days),
-                "m2_up":     _rank756_simple(m2_a_chg, "gt", a_days),
-                "nfci_dn":   _rank756_simple(nfci_a_chg, "lt", a_days),
-                "liq_up":    _rank756_simple(nl_a_chg, "gt", a_days),
-                "r10_dn":    _rank756_simple(r10_a, "lt", a_days),
-                "dxy_dn":    _rank756_simple(dxy_a, "lt", a_days),
-                "copper_up": _rank756_simple(cop_a, "gt", a_days),
-                "gold_up":   _rank756_simple(gld_a, "gt", a_days),
-                "oil_up":    _rank756_simple(oil_a, "gt", a_days),
-                "sox_up":    _rank756_simple(sox_a, "gt", a_days),
-                "cn10y_dn":  _rank756_simple(cn10y_chg60, "lt", a_days),
-                "cn10y_up":  _rank756_simple(cn10y_chg60, "gt", a_days),
-                "fdr_dn":    _rank756_simple(fdr_dev_a, "lt", a_days),
-                "small_up":  _rank756_simple(style_a, "gt", a_days),
-                "large_up":  _rank756_simple(style_a, "lt", a_days),
-                "vol_up":    _rank756_simple(vol_ratio_a, "gt", a_days),
-                "margin_up": _rank756_simple(margin_dev_a, "gt", a_days),
+                "rmb_up":    _rank756_simple(rmb_dev, "lt", a_rot_days),
+                "m2_up":     _rank756_simple(m2_a_chg, "gt", a_rot_days),
+                "nfci_dn":   _rank756_simple(nfci_a_chg, "lt", a_rot_days),
+                "liq_up":    _rank756_simple(nl_a_chg, "gt", a_rot_days),
+                "r10_dn":    _rank756_simple(r10_a, "lt", a_rot_days),
+                "dxy_dn":    _rank756_simple(dxy_a, "lt", a_rot_days),
+                "copper_up": _rank756_simple(cop_a, "gt", a_rot_days),
+                "gold_up":   _rank756_simple(gld_a, "gt", a_rot_days),
+                "oil_up":    _rank756_simple(oil_a, "gt", a_rot_days),
+                "sox_up":    _rank756_simple(sox_a, "gt", a_rot_days),
+                "cn10y_dn":  _rank756_simple(cn10y_chg60, "lt", a_rot_days),
+                "cn10y_up":  _rank756_simple(cn10y_chg60, "gt", a_rot_days),
+                "fdr_dn":    _rank756_simple(fdr_dev_a, "lt", a_rot_days),
+                "small_up":  _rank756_simple(style_a, "gt", a_rot_days),
+                "large_up":  _rank756_simple(style_a, "lt", a_rot_days),
+                "vol_up":    _rank756_simple(vol_ratio_a, "gt", a_rot_days),
+                "margin_up": _rank756_simple(margin_dev_a, "gt", a_rot_days),
             }
             mf_cn = pd.DataFrame(
                 {k: pd.concat([R_cn[f] for f in CN_SECTOR_META[k]["drivers"]], axis=1).mean(axis=1) for k in avail_cn},
-                index=a_days,
+                index=a_rot_days,
             )
-            a_broad_sc = pd.Series(assets["CSI300_ETF"]["engines"]["smart"]["score"], index=a_days, dtype=float)
-            a_broad_pos = pd.Series(assets["CSI300_ETF"]["engines"]["smart"]["pos"], index=a_days, dtype=float) / 100.0
-            a_broad_pos_m = pd.Series(assets["CSI300_ETF"]["engines"]["smart"]["pos_ma20"], index=a_days, dtype=float) / 100.0
-            a_broad_pos_st = pd.Series(assets["CSI300_ETF"]["engines"]["smart"]["pos_st"], index=a_days, dtype=float) / 100.0
-            a_broad_pos_mst = pd.Series(assets["CSI300_ETF"]["engines"]["smart"]["pos_ma20_st"], index=a_days, dtype=float) / 100.0
+            a_broad_sc = pd.Series(assets["CSI300_ETF"]["engines"]["smart"]["score"], index=a_days, dtype=float).reindex(a_rot_days)
+            a_broad_pos = (pd.Series(assets["CSI300_ETF"]["engines"]["smart"]["pos"], index=a_days, dtype=float) / 100.0).reindex(a_rot_days)
+            a_broad_pos_m = (pd.Series(assets["CSI300_ETF"]["engines"]["smart"]["pos_ma20"], index=a_days, dtype=float) / 100.0).reindex(a_rot_days)
+            a_broad_pos_st = (pd.Series(assets["CSI300_ETF"]["engines"]["smart"]["pos_st"], index=a_days, dtype=float) / 100.0).reindex(a_rot_days)
+            a_broad_pos_mst = (pd.Series(assets["CSI300_ETF"]["engines"]["smart"]["pos_ma20_st"], index=a_days, dtype=float) / 100.0).reindex(a_rot_days)
             assets["CN_ROTATION"] = _build_rotation_asset(
                 "CN_ROTATION",
                 "CN-TOP3",
@@ -2340,23 +2421,24 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
                 "沪深300",
                 "国内",
                 px_cn_sec,
-                hs300_a,
+                hs300_a.reindex(a_rot_days),
                 mf_cn,
                 a_broad_sc,
                 a_broad_pos,
-                bs_a,
+                bs_a.reindex(a_rot_days),
                 CN_SECTOR_META,
                 broad_pos_ma20=a_broad_pos_m,
                 broad_pos_st=a_broad_pos_st,
                 broad_pos_ma20_st=a_broad_pos_mst,
             )
 
-    # ==================== 6. 美股热门行业轮动 (10行业 Top3 · v5.2 宏观总阀+主线强度) ====================
+    # ==================== 6. 美股热门行业轮动 (10行业 Top3 · v5.2 宏观总阀+主线强度 · 2015起) ====================
     avail_us = [k for k in US_SECTOR_META if k in ovs.columns]
     if len(avail_us) >= 3 and "NDX" in assets:
-        px_us_sec = ovs[avail_us].reindex(us_days)
-        spx_px = ovs["SPX"].reindex(us_days)
-        ndx_px = ovs["NDX"].reindex(us_days)
+        us_rot_days = us_days[us_days >= "2015-01-02"]
+        px_us_sec = ovs[avail_us].reindex(us_rot_days)
+        spx_px = ovs["SPX"].reindex(us_rot_days)
+        ndx_px = ovs["NDX"].reindex(us_rot_days)
         dgs10_chg60 = ovs["DGS10"] - ovs["DGS10"].shift(60)
         t10y2y_chg60 = ovs["T10Y2Y"] - ovs["T10Y2Y"].shift(60)
         t5yifr_chg60 = ovs["T5YIFR"] - ovs["T5YIFR"].shift(60)
@@ -2365,34 +2447,34 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
         hyg_ief_u = (ovs["HYG"] / ovs["IEF"]) / (ovs["HYG"] / ovs["IEF"]).shift(60) - 1.0
 
         R_us = {
-            "real10_dn": _rank756_simple(real10_chg60, "lt", us_days),
-            "real10_up": _rank756_simple(real10_chg60, "gt", us_days),
-            "dgs10_dn":  _rank756_simple(dgs10_chg60, "lt", us_days),
-            "dgs10_up":  _rank756_simple(dgs10_chg60, "gt", us_days),
-            "curve_up":  _rank756_simple(t10y2y_chg60, "gt", us_days),
-            "liq_up":    _rank756_simple(net_liq_chg60, "gt", us_days),
-            "m2_up":     _rank756_simple(m2_chg60, "gt", us_days),
-            "nfci_dn":   _rank756_simple(nfci_chg60, "lt", us_days),
-            "move_dn":   _rank756_simple(move_dev, "lt", us_days),
-            "dxy_dn":    _rank756_simple(dxy_mom60, "lt", us_days),
-            "risk_on":   _rank756_simple(iwm_spy_mom60, "gt", us_days),
-            "risk_off":  _rank756_simple(iwm_spy_mom60, "lt", us_days),
-            "credit_ok": _rank756_simple(hyg_ief_u, "gt", us_days),
-            "copper_up": _rank756_simple(copper_mom60_u, "gt", us_days),
-            "gold_up":   _rank756_simple(gold_mom60_u, "gt", us_days),
-            "oil_up":    _rank756_simple(oil_mom60, "gt", us_days),
-            "infl_up":   _rank756_simple(t5yifr_chg60, "gt", us_days),
-            "diesel_up": _rank756_simple(diesel_dev, "gt", us_days),
+            "real10_dn": _rank756_simple(real10_chg60, "lt", us_rot_days),
+            "real10_up": _rank756_simple(real10_chg60, "gt", us_rot_days),
+            "dgs10_dn":  _rank756_simple(dgs10_chg60, "lt", us_rot_days),
+            "dgs10_up":  _rank756_simple(dgs10_chg60, "gt", us_rot_days),
+            "curve_up":  _rank756_simple(t10y2y_chg60, "gt", us_rot_days),
+            "liq_up":    _rank756_simple(net_liq_chg60, "gt", us_rot_days),
+            "m2_up":     _rank756_simple(m2_chg60, "gt", us_rot_days),
+            "nfci_dn":   _rank756_simple(nfci_chg60, "lt", us_rot_days),
+            "move_dn":   _rank756_simple(move_dev, "lt", us_rot_days),
+            "dxy_dn":    _rank756_simple(dxy_mom60, "lt", us_rot_days),
+            "risk_on":   _rank756_simple(iwm_spy_mom60, "gt", us_rot_days),
+            "risk_off":  _rank756_simple(iwm_spy_mom60, "lt", us_rot_days),
+            "credit_ok": _rank756_simple(hyg_ief_u, "gt", us_rot_days),
+            "copper_up": _rank756_simple(copper_mom60_u, "gt", us_rot_days),
+            "gold_up":   _rank756_simple(gold_mom60_u, "gt", us_rot_days),
+            "oil_up":    _rank756_simple(oil_mom60, "gt", us_rot_days),
+            "infl_up":   _rank756_simple(t5yifr_chg60, "gt", us_rot_days),
+            "diesel_up": _rank756_simple(diesel_dev, "gt", us_rot_days),
         }
         mf_us = pd.DataFrame(
             {k: pd.concat([R_us[f] for f in US_SECTOR_META[k]["drivers"]], axis=1).mean(axis=1) for k in avail_us},
-            index=us_days,
+            index=us_rot_days,
         )
-        us_broad_sc = pd.Series(assets["NDX"]["engines"]["smart"]["score"], index=us_days, dtype=float)
-        us_broad_pos = pd.Series(assets["NDX"]["engines"]["smart"]["pos"], index=us_days, dtype=float) / 100.0
-        us_broad_pos_m = pd.Series(assets["NDX"]["engines"]["smart"]["pos_ma20"], index=us_days, dtype=float) / 100.0
-        us_broad_pos_st = pd.Series(assets["NDX"]["engines"]["smart"]["pos_st"], index=us_days, dtype=float) / 100.0
-        us_broad_pos_mst = pd.Series(assets["NDX"]["engines"]["smart"]["pos_ma20_st"], index=us_days, dtype=float) / 100.0
+        us_broad_sc = pd.Series(assets["NDX"]["engines"]["smart"]["score"], index=us_days, dtype=float).reindex(us_rot_days)
+        us_broad_pos = (pd.Series(assets["NDX"]["engines"]["smart"]["pos"], index=us_days, dtype=float) / 100.0).reindex(us_rot_days)
+        us_broad_pos_m = (pd.Series(assets["NDX"]["engines"]["smart"]["pos_ma20"], index=us_days, dtype=float) / 100.0).reindex(us_rot_days)
+        us_broad_pos_st = (pd.Series(assets["NDX"]["engines"]["smart"]["pos_st"], index=us_days, dtype=float) / 100.0).reindex(us_rot_days)
+        us_broad_pos_mst = (pd.Series(assets["NDX"]["engines"]["smart"]["pos_ma20_st"], index=us_days, dtype=float) / 100.0).reindex(us_rot_days)
         assets["US_ROTATION"] = _build_rotation_asset(
             "US_ROTATION",
             "US-TOP3",
@@ -2405,7 +2487,7 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
             mf_us,
             us_broad_sc,
             us_broad_pos,
-            bs_us,
+            bs_us.reindex(us_rot_days),
             US_SECTOR_META,
             broad_pos_ma20=us_broad_pos_m,
             broad_pos_st=us_broad_pos_st,

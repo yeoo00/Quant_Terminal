@@ -55,14 +55,23 @@
     return (v >= 0 ? "+" : "") + v.toFixed(dec) + suffix;
   }
 
-  function defaultPref() {
-    return { engine: "smart", staged: true, ma20: false, dz: false, volMode: false, cash3: false };
+  function defaultPref(assetKey) {
+    // 19-year optimal desktop defaults: 渐进建仓 ON + 防接飞刀 ON; Portfolio default = rank756 (动态活跃风险平价 50%上限)
+    return {
+      engine: assetKey === "PORTFOLIO" ? "rank756" : "smart",
+      staged: true,
+      ma20: true,
+      dz: false,
+      volMode: false,
+      cash3: false,
+    };
   }
 
   function resolveEngineSlice(data, assetKey, pref) {
     const a = data.assets[assetKey];
-    const p = Object.assign(defaultPref(), pref || {});
-    const engKey = (a.engines && a.engines[p.engine]) ? p.engine : "smart";
+    const p = Object.assign(defaultPref(assetKey), pref || {});
+    const defEng = assetKey === "PORTFOLIO" && a.engines && a.engines.rank756 ? "rank756" : "smart";
+    const engKey = (a.engines && a.engines[p.engine]) ? p.engine : defEng;
     const e = a.engines[engKey];
 
     let suf = "";
@@ -72,13 +81,16 @@
 
     const rawPos = e["pos" + suf] || e.pos || a.pos || [];
     const rawPosVt = e["pos_vt" + suf] || e.pos_vt || a.pos_vt || rawPos;
-    const useVt = Boolean(p.volMode && rawPosVt && rawPosVt.length);
+    const isPort = Boolean(a.is_portfolio);
+    const useVt = isPort ? Boolean(p.cash3) : Boolean(p.volMode && rawPosVt && rawPosVt.length);
 
-    const pos = useVt ? rawPosVt : rawPos;
-    const posOther = useVt ? rawPos : rawPosVt;
+    const pos = (!isPort && useVt) ? rawPosVt : rawPos;
+    const posOther = (!isPort && useVt) ? rawPos : rawPosVt;
     const stopPx = e["stop_px" + suf] || e.stop_px || null;
     const stopState = e["stop_state" + suf] || e.stop_state || null;
-    const nav = e["nav" + suf] || e.nav || null;
+    const nav0 = e["nav" + suf] || e.nav || null;
+    const navVt = e["nav_vt" + suf] || e.nav_vt || nav0;
+    const nav = (isPort && p.cash3 && navVt) ? navVt : nav0;
     const holdings = e["holdings" + suf] || e.holdings || null;
     const bt = (useVt && (e["backtest_vt" + suf] || e.backtest_vt))
       ? (e["backtest_vt" + suf] || e.backtest_vt)
@@ -110,6 +122,37 @@
       pref: p,
       cacheKey: `${assetKey}|${engKey}|${suf}|${useVt ? 1 : 0}`,
     };
+  }
+
+  /* ISO Week helper: locate previous week's last trading day for live rebalance diff */
+  function _isoWeekKey(dateStr) {
+    if (!dateStr || dateStr.length < 10) return "";
+    const parts = dateStr.split("-");
+    const d = new Date(Date.UTC(+parts[0], +parts[1] - 1, +parts[2]));
+    const dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    return d.getUTCFullYear() + "-W" + String(weekNo).padStart(2, "0");
+  }
+
+  function findPrevWeekIdx(dates, idx) {
+    if (!dates || idx <= 0) return -1;
+    const curWk = _isoWeekKey(dates[idx]);
+    for (let i = idx - 1; i >= 0; i--) {
+      if (_isoWeekKey(dates[i]) !== curWk) return i;
+    }
+    return -1;
+  }
+
+  const _dateMapCache = new WeakMap();
+  function getDateMap(asset) {
+    if (_dateMapCache.has(asset)) return _dateMapCache.get(asset);
+    const m = new Map();
+    const dates = asset.dates || [];
+    for (let i = 0; i < dates.length; i++) m.set(dates[i], i);
+    _dateMapCache.set(asset, m);
+    return m;
   }
 
   function parseHoldings(str, rot) {
@@ -455,6 +498,8 @@
     defaultPref,
     resolveEngineSlice,
     parseHoldings,
+    findPrevWeekIdx,
+    getDateMap,
     getConsecScoreDrop,
     getObservableScore,
     analyzeWavesAndChanges,

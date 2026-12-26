@@ -11,9 +11,10 @@
     CLOUD: "qt_mobile_cloud_url",
     LAN: "qt_mobile_lan_url",
     TOKEN: "qt_mobile_gh_token",
-    PREFS: "qt_mobile_prefs_v55",
-    UI: "qt_mobile_ui_v55",
+    PREFS: "qt_mobile_prefs_v56",
+    UI: "qt_mobile_ui_v56",
     DRAWINGS: "qt_drawings_v55",
+    LIVE_CAP: "qt_live_cap_v56",
   };
 
   const HAS_GZIP = typeof DecompressionStream !== "undefined";

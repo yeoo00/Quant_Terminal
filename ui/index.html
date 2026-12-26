@@ -509,7 +509,7 @@
         <span id="engTriggerLabel">✨ v5.1 统一3档</span><span style="font-size:10px;opacity:.75;">▾</span>
       </button>
       <div class="dropdown-menu" id="engMenu">
-        <div class="dd-title"><span>选择策略引擎</span><span style="color:#60a5fa;cursor:pointer;" onclick="setEngine('smart');closePopovers();">恢复默认统一3档</span></div>
+        <div class="dd-title"><span>选择策略引擎</span><span style="color:#60a5fa;cursor:pointer;" onclick="setEngine(engineGroupOf(curAsset)==='portfolio' ? 'rank756' : 'smart');closePopovers();">恢复推荐默认</span></div>
         <button class="eng-opt term-tip" data-eng="smart" onclick="setEngine('smart');closePopovers();">
           <span><span class="eng-opt-name">✨ v5.1 统一3档（推荐默认）</span><span class="eng-opt-sub">0%/40%/100% · 55/45滞回 · 两段式止损</span></span><span class="eng-opt-chk"></span>
         </button>
@@ -570,6 +570,7 @@
       <button class="tf-btn active" data-days="252">1Y</button>
       <button class="tf-btn" data-days="504">2Y</button>
       <button class="tf-btn" data-days="1260">5Y</button>
+      <button class="tf-btn" data-days="2520">10Y</button>
       <button class="tf-btn" data-days="99999">ALL</button>
     </div>
     <button class="nav-mini" onclick="zoomBy(0.75)" title="放大时间轴">＋</button>
@@ -607,6 +608,10 @@
         <button class="rot-view-btn" data-mode="sectors" onclick="setRotChartMode('sectors')" title="多行业区间真实涨跌幅对比（起点归零0%）">📈 行业走势</button>
         <button class="rot-view-btn active" data-mode="quadrant" onclick="setRotChartMode('quadrant')" title="全行业 宏观顺风 × 主线强度 2D 象限与迁移轨迹">🧭 宏观×主线象限</button>
         <button class="rot-view-btn" data-mode="nav" onclick="setRotChartMode('nav')" title="按策略执行的组合历史回测净值曲线">📊 策略净值</button>
+      </div>
+      <div class="rot-view-bar" id="portViewBar">
+        <button class="rot-view-btn active" data-pmode="pct" onclick="setPortChartMode('pct')" title="以当前屏幕最左侧日期为 0.0% 起点对比区间涨跌幅，近期回撤与超额一目了然">📈 区间收益(%)</button>
+        <button class="rot-view-btn" data-pmode="nav" onclick="setPortChartMode('nav')" title="以 2008-01-02 为 1.000 起点的长期历史累计净值">🏛️ 历史净值(08起)</button>
       </div>
       <div class="quad-ctrl-bar mono" id="quadCtrlBar">
         <button class="qc-btn active" id="qcScopeFocus" onclick="setQuadScope('focus')" title="仅展示Top3/持仓/选中/悬停轨迹，画面更清爽">聚焦轨迹</button>
@@ -738,11 +743,11 @@
 <script>
 const ASSET_ORDER = ["CSI300_ETF", "NDX", "GOLD", "OIL", "PORTFOLIO", "CN_ROTATION", "US_ROTATION"];
 const PORT_ENG_META = {
-  smart:     { short: "🚀 动态活跃等权(50%上限)", name: "🚀 动态活跃等权（单标上限50% · 推荐）", sub: "空仓资金向活跃标的倾斜 · OOS 18.3%(+3%短债19.7%)" },
-  vote23:    { short: "🛡️ 稳健等权(各25%)",       name: "🛡️ 稳健等权 4 标的（各25% · 极低回撤）", sub: "OOS 12.9%(+3%短债14.9%) · 夏普1.97 · 回撤-6.9%" },
-  consensus: { short: "⚖️ 风险平价(1/Vol60)",     name: "⚖️ 风险平价 4 标的（按波动率倒数）",    sub: "降低原油高波占比 · 风险预算均衡 · 回撤-7.0%" },
-  rank756:   { short: "⚡ 动态活跃风险平价",        name: "⚡ 动态活跃风险平价（单标上限50%）",     sub: "波动均衡 + 空仓资金向活跃标的倾斜" },
-  soft:      { short: "🎯 均衡活跃等权(40%上限)",  name: "🎯 均衡活跃等权（单标上限40%）",        sub: "攻守均衡折中档 · OOS 16.8%(+3%短债18.3%)" },
+  smart:     { short: "🚀 动态活跃等权(50%上限)", name: "🚀 动态活跃等权（单标上限50% · 进取）", sub: "空仓资金向活跃标的倾斜 · OOS 13.7%(+1.5%短债14.4%) · 回撤-16.5%" },
+  vote23:    { short: "🛡️ 稳健等权(各25%)",       name: "🛡️ 稳健等权 4 标的（各25% · 最低换手）", sub: "OOS 10.1%(+1.5%短债11.1%) · 夏普1.45 · 回撤-10.0%" },
+  consensus: { short: "⚖️ 风险平价(1/Vol60)",     name: "⚖️ 风险平价 4 标的（按波动率倒数 · 极低回撤）", sub: "降低原油高波占比 · OOS 10.5%(+1.5%短债11.5%) · 夏普1.65 · 回撤-7.0%" },
+  rank756:   { short: "⚡ 动态活跃风险平价(默认)",  name: "⚡ 动态活跃风险平价（单标上限50% · 推荐默认）", sub: "波动均衡+活跃倾斜 · OOS 13.9%(+1.5%短债14.6%) · 夏普1.42 · 回撤-10.7%" },
+  soft:      { short: "🎯 均衡活跃等权(40%上限)",  name: "🎯 均衡活跃等权（单标上限40%）",        sub: "攻守均衡折中档 · OOS 13.2%(+1.5%短债13.9%)" },
   binary:    { short: "📊 4标的买入持有对照",       name: "📊 4标的等权买入持有（对照基准）",       sub: "始终各持 25% 不择时 · 用于检验宏观择时超额" },
 };
 const ENG_NAMES = {
@@ -777,19 +782,23 @@ function engineGroupOf(assetKey) {
   if (assetKey === "CN_ROTATION" || assetKey === "US_ROTATION") return "rotation";
   return "core";
 }
-let engineByGroup = { core: "smart", portfolio: "smart", rotation: "smart" };
+let engineByGroup = { core: "smart", portfolio: "rank756", rotation: "smart" };
 try {
-  const savedGrp = JSON.parse(localStorage.getItem("qt_engine_grp_v54") || "{}");
+  const savedGrp = JSON.parse(localStorage.getItem("qt_engine_grp_v55") || "{}");
   for (const g of ["core", "portfolio", "rotation"]) {
     if (savedGrp[g] && ENG_NAMES[savedGrp[g]]) engineByGroup[g] = savedGrp[g];
   }
 } catch {}
 function getEngineForAsset(assetKey = curAsset) {
-  return engineByGroup[engineGroupOf(assetKey)] || "smart";
+  const grp = engineGroupOf(assetKey);
+  return engineByGroup[grp] || (grp === "portfolio" ? "rank756" : "smart");
 }
 let curEngine = getEngineForAsset(curAsset);
 let rotChartMode = localStorage.getItem("qt_rot_chart_v52b") || "quadrant";
 if (!["sectors", "quadrant", "nav"].includes(rotChartMode)) rotChartMode = "quadrant";
+let portChartMode = localStorage.getItem("qt_port_chart_v55") || "pct";
+if (!["pct", "nav"].includes(portChartMode)) portChartMode = "pct";
+let liveCapitalWan = localStorage.getItem("qt_live_cap_v55") || "";
 let quadPtsCache = [];
 let quadScope = localStorage.getItem("qt_quad_scope") || "focus";
 let quadTrailLen = parseInt(localStorage.getItem("qt_quad_tl") || "20", 10) || 20;
@@ -860,14 +869,46 @@ function setRotChartMode(mode) {
   syncRotViewBar();
   drawMainChart();
 }
+function setPortChartMode(mode) {
+  portChartMode = mode === "nav" ? "nav" : "pct";
+  try { localStorage.setItem("qt_port_chart_v55", portChartMode); } catch {}
+  syncRotViewBar();
+  drawMainChart();
+}
+function isoWeekKey(dtStr) {
+  if (!dtStr) return "";
+  const parts = dtStr.split("-").map(Number);
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const wk = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+  return `${d.getUTCFullYear()}-W${wk}`;
+}
+function findPrevWeekIdx(dates, idx) {
+  if (!Array.isArray(dates) || idx <= 0) return -1;
+  const curWk = isoWeekKey(dates[idx]);
+  for (let j = idx - 1; j >= 0; j--) {
+    if (isoWeekKey(dates[j]) !== curWk) return j;
+  }
+  return -1;
+}
 function syncRotViewBar() {
   const bar = document.getElementById("rotViewBar");
+  const pbar = document.getElementById("portViewBar");
   const qbar = document.getElementById("quadCtrlBar");
   const curA = DATA && DATA.assets && DATA.assets[curAsset];
-  const isRot = Boolean(curA && curA.is_rotation && !curA.is_portfolio);
+  const isPort = Boolean(curA && curA.is_portfolio);
+  const isRot = Boolean(curA && curA.is_rotation && !isPort);
   if (bar) {
     bar.style.display = isRot ? "inline-flex" : "none";
     bar.querySelectorAll(".rot-view-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === rotChartMode));
+  }
+  if (pbar) {
+    const showPortBar = isPort || (isRot && rotChartMode === "nav");
+    pbar.style.display = showPortBar ? "inline-flex" : "none";
+    pbar.style.top = isRot ? "32px" : "5px";
+    pbar.querySelectorAll(".rot-view-btn").forEach(b => b.classList.toggle("active", b.dataset.pmode === portChartMode));
   }
   if (qbar) {
     qbar.style.display = (isRot && rotChartMode === "quadrant") ? "inline-flex" : "none";
@@ -881,23 +922,24 @@ function syncRotViewBar() {
   }
 }
 
-// Per-asset MA20 anti-knife gate memory (OFF = 统一3档 0/40/100%, ON = 统一右侧 0/100%+MA20)
+// Per-asset MA20 anti-knife gate memory (ON by default: 渐进建仓 + 防接飞刀右侧确认，19年组合综合最优)
 let ma20GateMap = (() => {
   try {
-    const saved = JSON.parse(localStorage.getItem("qt_ma20_map_v51") || localStorage.getItem("qt_ma20_map_v50") || "null");
+    const saved = JSON.parse(localStorage.getItem("qt_ma20_map_v55") || "null");
     if (saved && typeof saved === "object") return saved;
   } catch {}
-  return { CSI300_ETF: false, NDX: false, GOLD: false, OIL: false, CN_ROTATION: false, US_ROTATION: false };
+  return { CSI300_ETF: true, NDX: true, GOLD: true, OIL: true, PORTFOLIO: true, CN_ROTATION: true, US_ROTATION: true };
 })();
 function isMa20BuiltIn() {
   return false;
 }
 function getMa20Gate(assetKey = curAsset) {
+  if (ma20GateMap[assetKey] === undefined) return true;
   return Boolean(ma20GateMap[assetKey]);
 }
 function setAssetMa20Gate(val, assetKey = curAsset) {
   ma20GateMap[assetKey] = Boolean(val);
-  try { localStorage.setItem("qt_ma20_map_v51", JSON.stringify(ma20GateMap)); } catch {}
+  try { localStorage.setItem("qt_ma20_map_v55", JSON.stringify(ma20GateMap)); } catch {}
   syncMa20Button();
   syncVolModeButton();
   syncStagedButton();
@@ -909,13 +951,13 @@ function setAssetMa20Gate(val, assetKey = curAsset) {
   drawAll();
 }
 
-// Per-asset macro-paced staged entry memory (ON by default in v5.4: week-1 35% probe -> macro-speed ramp to 100%)
+// Per-asset macro-paced staged entry memory (ON by default: week-1 35% probe -> macro-speed ramp to 100%)
 let stagedEntryMap = (() => {
   try {
-    const saved = JSON.parse(localStorage.getItem("qt_staged_map_v53") || "null");
+    const saved = JSON.parse(localStorage.getItem("qt_staged_map_v55") || "null");
     if (saved && typeof saved === "object") return saved;
   } catch {}
-  return { CSI300_ETF: true, NDX: true, GOLD: true, OIL: true, CN_ROTATION: true, US_ROTATION: true };
+  return { CSI300_ETF: true, NDX: true, GOLD: true, OIL: true, PORTFOLIO: true, CN_ROTATION: true, US_ROTATION: true };
 })();
 function getStagedEntry(assetKey = curAsset) {
   if (stagedEntryMap[assetKey] === undefined) return true;
@@ -923,7 +965,7 @@ function getStagedEntry(assetKey = curAsset) {
 }
 function setAssetStagedEntry(val, assetKey = curAsset) {
   stagedEntryMap[assetKey] = Boolean(val);
-  try { localStorage.setItem("qt_staged_map_v53", JSON.stringify(stagedEntryMap)); } catch {}
+  try { localStorage.setItem("qt_staged_map_v55", JSON.stringify(stagedEntryMap)); } catch {}
   syncStagedButton();
   syncDeadzoneButton();
   renderTabs();
@@ -937,7 +979,7 @@ function toggleStagedEntry() {
   if (curEngine !== "smart" && !(aCur?.is_portfolio && curEngine !== "binary")) {
     showToast("「渐进建仓」仅适用于默认 v5.4 主引擎", ["已自动为您切回「✨ v5.4 统一3档 / 严守总阀」并开启渐进建仓。"], false);
     stagedEntryMap[curAsset] = true;
-    try { localStorage.setItem("qt_staged_map_v53", JSON.stringify(stagedEntryMap)); } catch {}
+    try { localStorage.setItem("qt_staged_map_v55", JSON.stringify(stagedEntryMap)); } catch {}
     setEngine("smart");
     return;
   }
@@ -953,10 +995,10 @@ function syncStagedButton() {
   btn.style.opacity = supported ? "1" : "0.52";
   btn.textContent = on ? "🪜 渐进建仓:开" : (supported ? "🪜 渐进建仓:关" : "🪜 渐进(仅主引擎)");
 }
-// Per-asset deadzone (<55 & <MA60 -> 50% cap) anti-bleed guard (OFF by default in v5.4)
+// Per-asset deadzone (<55 & <MA60 -> 50% cap) anti-bleed guard (OFF by default: 19年组合测试关闭更优，单做黄金可按需开启)
 let deadzoneGuardMap = (() => {
   try {
-    const saved = JSON.parse(localStorage.getItem("qt_dz_map_v54") || "null");
+    const saved = JSON.parse(localStorage.getItem("qt_dz_map_v55") || "null");
     if (saved && typeof saved === "object") return saved;
   } catch {}
   return { CSI300_ETF: false, NDX: false, GOLD: false, OIL: false, PORTFOLIO: false };
@@ -966,7 +1008,7 @@ function getDeadzoneGuard(assetKey = curAsset) {
 }
 function setAssetDeadzoneGuard(val, assetKey = curAsset) {
   deadzoneGuardMap[assetKey] = Boolean(val);
-  try { localStorage.setItem("qt_dz_map_v54", JSON.stringify(deadzoneGuardMap)); } catch {}
+  try { localStorage.setItem("qt_dz_map_v55", JSON.stringify(deadzoneGuardMap)); } catch {}
   syncDeadzoneButton();
   renderTabs();
   renderQuoteBar();
@@ -984,7 +1026,7 @@ function toggleDeadzoneGuard() {
   if (!a?.is_portfolio && curEngine !== "smart") {
     showToast("「死区防阴跌」仅适用于默认 v5.4 主引擎", ["已自动切回「✨ v5.4 统一3档」并开启死区防阴跌。"], false);
     deadzoneGuardMap[curAsset] = true;
-    try { localStorage.setItem("qt_dz_map_v54", JSON.stringify(deadzoneGuardMap)); } catch {}
+    try { localStorage.setItem("qt_dz_map_v55", JSON.stringify(deadzoneGuardMap)); } catch {}
     setEngine("smart");
     return;
   }
@@ -1148,7 +1190,7 @@ function syncEngineUI() {
   if (lbl) lbl.textContent = isPort ? (PORT_ENG_META[curEngine]?.short || curEngine) : (isRot ? (ROT_ENG_META[curEngine]?.short || curEngine) : (ENG_NAMES[curEngine] || curEngine));
   if (trig) {
     trig.dataset.term = isPort ? ("port_" + curEngine) : (isRot ? ("rot_" + curEngine) : curEngine);
-    trig.classList.toggle("non-default", curEngine !== "smart");
+    trig.classList.toggle("non-default", curEngine !== (isPort ? "rank756" : "smart"));
   }
   document.querySelectorAll("#engMenu .eng-opt").forEach(btn => {
     const k = btn.dataset.eng;
@@ -1216,7 +1258,7 @@ function syncVolModeButton() {
   btn.classList.toggle("active", useVolTarget);
   btn.dataset.term = isPort ? "cash_yield" : "vol_mode";
   if (isPort) {
-    btn.innerHTML = useVolTarget ? "💰 3%短债吃息:开" : "💰 闲置现金:0%";
+    btn.innerHTML = useVolTarget ? "💰 1.5%短债吃息:开" : "💰 闲置现金:0%";
   } else {
     btn.innerHTML = useVolTarget ? "📐 15%波控:开" : "📐 视图:主仓位";
   }
@@ -1505,7 +1547,7 @@ function engObjByKey(a, key, assetKey = curAsset) {
   if (useVolTarget && Array.isArray(baseVt)) {
     return {
       ...raw,
-      label: baseLabel + (a.is_portfolio ? " · +3%短债" : " · 15%波控"),
+      label: baseLabel + (a.is_portfolio ? " · +1.5%短债" : " · 15%波控"),
       pos: baseVt,
       pos_vt: basePos,
       nav: baseNavVt || baseNav,
@@ -1540,9 +1582,9 @@ function toggleMa20Gate() {
   setAssetMa20Gate(!getMa20Gate());
 }
 function setEngine(eng) {
-  curEngine = ENG_NAMES[eng] ? eng : "smart";
+  curEngine = ENG_NAMES[eng] ? eng : (engineGroupOf(curAsset) === "portfolio" ? "rank756" : "smart");
   engineByGroup[engineGroupOf(curAsset)] = curEngine;
-  try { localStorage.setItem("qt_engine_grp_v54", JSON.stringify(engineByGroup)); } catch {}
+  try { localStorage.setItem("qt_engine_grp_v55", JSON.stringify(engineByGroup)); } catch {}
   syncEngineUI();
   syncMa20Button();
   syncVolModeButton();
@@ -1937,27 +1979,93 @@ function renderActionRadar() {
       const bNav = a.rotation?.bench_nav?.[idx];
       const totW = Math.round(curP);
       const idleW = Math.max(0, 100 - totW);
-      const holdPills = hList.length
-        ? hList.map(h => {
-            let warnTag = "";
-            const subA = DATA.assets?.[h.key];
-            if (subA && subA.dates) {
-              const sIdx = subA.dates.indexOf(dt);
-              if (sIdx > 0) {
-                const sSc = subA.engines?.smart?.score || subA.score;
-                const dInfo = getConsecScoreDrop(sSc, sIdx);
-                if (dInfo.days >= 5) {
-                  warnTag = ` <span class="term-tip" data-term="score_drop5_warn" style="color:#fbbf24;font-weight:700;cursor:help;">📉${dInfo.days}日连降</span>`;
+      const prevIdx = findPrevWeekIdx(a.dates, idx);
+      const prevDt = prevIdx >= 0 ? a.dates[prevIdx] : null;
+      const prevList = prevIdx >= 0 ? decodeHoldings(a, eng, prevIdx) : [];
+      const curMap = {};
+      hList.forEach(h => { curMap[h.key] = h.weight; });
+      const prevMap = {};
+      let prevTotW = 0;
+      prevList.forEach(h => { prevMap[h.key] = h.weight; prevTotW += h.weight; });
+      const prevIdleW = Math.max(0, 100 - prevTotW);
+
+      const secKeys = a.rotation?.sector_keys || [];
+      const secShorts = a.rotation?.sector_shorts || [];
+      const secEtfs = a.rotation?.sector_etfs || [];
+
+      const buildLiveHtml = (capStr) => {
+        const capNum = parseFloat(capStr);
+        const hasCap = Number.isFinite(capNum) && capNum > 0;
+        const fmtAmt = (pct) => hasCap ? ` <b style="color:#fde68a;">${(capNum * pct / 100).toFixed(1)}万</b>` : "";
+        const fmtDiffAmt = (dp) => hasCap ? `/${dp > 0 ? "+" : ""}${(capNum * dp / 100).toFixed(1)}万` : "";
+
+        const holdPills = hList.length
+          ? hList.map(h => {
+              let warnTag = "";
+              const subA = DATA.assets?.[h.key];
+              if (subA && subA.dates) {
+                const sIdx = subA.dates.indexOf(dt);
+                if (sIdx > 0) {
+                  const sSc = subA.engines?.smart?.score || subA.score;
+                  const dInfo = getConsecScoreDrop(sSc, sIdx);
+                  if (dInfo.days >= 5) {
+                    warnTag = ` <span class="term-tip" data-term="score_drop5_warn" style="color:#fbbf24;font-weight:700;cursor:help;">📉${dInfo.days}日连降</span>`;
+                  }
                 }
               }
+              return `<span class="pill" style="background:rgba(59,130,246,.16);color:#bfdbfe;border:1px solid rgba(59,130,246,.45);">🌐 <b>${h.short}</b> ${h.weight}%${fmtAmt(h.weight)} <span style="color:#93c5fd;">[${h.etf}]</span>${warnTag}</span>`;
+            }).join(" ")
+          : `<span style="color:#94a3b8;">当前 4 大宏观标的均空仓，100%${fmtAmt(100)} 停泊闲置现金/短债 ETF。</span>`;
+        const cashPill = idleW > 0 ? `<span class="pill term-tip" data-term="cash_yield" style="background:rgba(16,185,129,.14);color:#6ee7b7;border:1px solid rgba(16,185,129,.40);">💰 闲置短债/现金 <b>${idleW}%</b>${fmtAmt(idleW)} [511360/SGOV]</span>` : ``;
+
+        let rebalHtml = "";
+        if (prevIdx >= 0) {
+          const actions = [];
+          for (let ci = 0; ci < secKeys.length; ci++) {
+            const k = secKeys[ci];
+            const cw = curMap[k] || 0;
+            const pw = prevMap[k] || 0;
+            const dw = cw - pw;
+            if (dw !== 0) {
+              const isBuy = dw > 0;
+              const col = isBuy ? "#fca5a5" : "#5eead4";
+              const bg = isBuy ? "rgba(239,68,68,.14)" : "rgba(20,184,166,.14)";
+              const bd = isBuy ? "rgba(239,68,68,.42)" : "rgba(20,184,166,.42)";
+              const actTxt = pw === 0 ? "新买" : (cw === 0 ? "清仓" : (isBuy ? "加仓" : "减仓"));
+              actions.push(`<span class="pill" style="background:${bg};color:${col};border:1px solid ${bd};">${isBuy ? "▲" : "▼"} <b>${secShorts[ci]}</b> ${pw}%→${cw}% (${actTxt}${dw > 0 ? "+" : ""}${dw}%${fmtDiffAmt(dw)})</span>`);
+            } else if (cw > 0) {
+              actions.push(`<span style="color:#94a3b8;font-size:10px;padding:1px 4px;">· ${secShorts[ci]} 维持 ${cw}% 不动</span>`);
             }
-            return `<span class="pill" style="background:rgba(59,130,246,.16);color:#bfdbfe;border:1px solid rgba(59,130,246,.45);">🌐 <b>${h.short}</b> ${h.weight}% <span style="color:#93c5fd;">[${h.etf}]</span>${warnTag}</span>`;
-          }).join(" ")
-        : `<span style="color:#94a3b8;">当前 4 大宏观标的均空仓，100% 停泊闲置现金/短债 ETF。</span>`;
-      const cashPill = idleW > 0 ? `<span class="pill term-tip" data-term="cash_yield" style="background:rgba(16,185,129,.14);color:#6ee7b7;border:1px solid rgba(16,185,129,.40);">💰 闲置短债/现金 <b>${idleW}%</b> [511360/SGOV]</span>` : ``;
-      const swBtn = curEngine === "vote23"
-        ? `<button class="quick-opt-btn" onclick="setEngine('smart')">🚀 切进取动态50%上限</button>`
-        : `<button class="quick-opt-btn" style="border-color:rgba(16,185,129,.55);background:rgba(16,185,129,.16);color:#6ee7b7;" onclick="setEngine('vote23')">🛡️ 对比稳健等权(回撤-7%)</button>`;
+          }
+          const dIdle = idleW - prevIdleW;
+          if (dIdle !== 0) {
+            const isIn = dIdle > 0;
+            actions.push(`<span style="color:#6ee7b7;font-size:10px;padding:1px 4px;">💰 短债 ${prevIdleW}%→${idleW}% (${isIn ? "申购+" : "赎回"}${dIdle}%${fmtDiffAmt(dIdle)})</span>`);
+          }
+          const hasAnyChange = secKeys.some(k => (curMap[k] || 0) !== (prevMap[k] || 0));
+          rebalHtml = hasAnyChange
+            ? actions.join(" ")
+            : `<span style="color:#6ee7b7;">✅ 与上周五 (${prevDt}) 持仓完全一致，本周无需调仓。</span>`;
+        } else {
+          rebalHtml = `<span style="color:#94a3b8;">已到达历史起点，无更早一周持仓对照。</span>`;
+        }
+        return { holdPills, cashPill, rebalHtml };
+      };
+
+      const initLive = buildLiveHtml(liveCapitalWan);
+      window._updatePortfolioLiveCap = (val) => {
+        liveCapitalWan = String(val || "").trim();
+        try { localStorage.setItem("qt_live_cap_v55", liveCapitalWan); } catch {}
+        const res = buildLiveHtml(liveCapitalWan);
+        const elAlloc = document.getElementById("portLiveAllocRow");
+        const elRebal = document.getElementById("portLiveRebalRow");
+        if (elAlloc) elAlloc.innerHTML = `${res.holdPills} ${res.cashPill}`;
+        if (elRebal) elRebal.innerHTML = res.rebalHtml;
+      };
+
+      const swBtn = curEngine === "consensus"
+        ? `<button class="quick-opt-btn" onclick="setEngine('rank756')">⚡ 切回动态风险平价(推荐)</button>`
+        : `<button class="quick-opt-btn" style="border-color:rgba(16,185,129,.55);background:rgba(16,185,129,.16);color:#6ee7b7;" onclick="setEngine('consensus')">⚖️ 对比纯风险平价(回撤-7%)</button>`;
       panel.innerHTML = `
         <div class="radar-grid mono">
           <div class="radar-card wide" style="border-left:3px solid ${pCol};">
@@ -1965,12 +2073,17 @@ function renderActionRadar() {
             <div class="radar-v" style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;">
               <span>风险总仓 <b style="color:${pCol};font-size:12.5px;">${totW}%</b></span>
               <span>闲置短债/现金 <b style="color:#6ee7b7;">${idleW}%</b></span>
-              <span>组合净值 <b style="color:#fff;">${px != null ? px.toFixed(3) : "-"}</b> vs 4标的等权买入持有 <b>${bNav != null ? bNav.toFixed(3) : "-"}</b></span>
+              <span style="display:inline-flex;align-items:center;gap:4px;color:#cbd5e1;font-size:10.5px;">实盘资金 <input type="number" min="0" step="1" placeholder="如100" value="${liveCapitalWan.replace(/"/g, "&quot;")}" oninput="window._updatePortfolioLiveCap(this.value)" style="width:58px;background:#0f172a;color:#fde68a;border:1px solid #334155;border-radius:4px;padding:1px 5px;font-size:11px;font-family:inherit;font-weight:700;outline:none;" title="仅保存在本地浏览器，用于将持仓比例实时换算为具体金额（万元）" /> 万元</span>
+              <span style="color:#94a3b8;font-size:10.5px;">08起累计净值 <b style="color:#fff;">${px != null ? px.toFixed(3) : "-"}</b> vs B&amp;H <b>${bNav != null ? bNav.toFixed(3) : "-"}</b></span>
             </div>
           </div>
           <div class="radar-card wide">
             <div class="radar-k"><span>📊 当日建议实盘资金分配（严格同步 4 大底层模型）</span><span style="color:#fde68a;cursor:pointer;" onclick="setRightBottomTab('guide')">⚠️ 实盘注意 ▸</span></div>
-            <div class="radar-v" style="display:flex;flex-wrap:wrap;gap:5px;font-size:10.5px;font-weight:500;">${holdPills} ${cashPill}</div>
+            <div id="portLiveAllocRow" class="radar-v" style="display:flex;flex-wrap:wrap;gap:5px;font-size:10.5px;font-weight:500;">${initLive.holdPills} ${initLive.cashPill}</div>
+          </div>
+          <div class="radar-card wide">
+            <div class="radar-k"><span>📋 对比上周五${prevDt ? " (" + prevDt + ")" : ""} 实盘调仓指令</span><span style="color:#94a3b8;font-size:10px;">周五收盘确认 · 下周一执行</span></div>
+            <div id="portLiveRebalRow" class="radar-v" style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:10.5px;font-weight:500;">${initLive.rebalHtml}</div>
           </div>
         </div>`;
       return;
@@ -2214,11 +2327,11 @@ function renderBacktest() {
   renderAssetGuidance();
 
   const bt = curEngObj(DATA.assets[curAsset]).backtest;
-  const rows = [
-    ["样本内 15-21", bt.IS],
-    ["样本外 22-今", bt.OOS],
-    ["全样本 15-今", bt.ALL],
-  ];
+  const rows = [];
+  if (bt.PRE) rows.push(["样本前 08-14", bt.PRE]);
+  rows.push(["样本内 15-21", bt.IS]);
+  rows.push(["样本外 22-今", bt.OOS]);
+  rows.push([bt.PRE ? "全样本 08-今" : "全样本 15-今", bt.ALL]);
   document.getElementById("btTbody").innerHTML = rows.map(([lbl, m]) => `
     <tr>
       <td style="color:#e2e8f0;font-weight:600;">${lbl}</td>
@@ -3167,20 +3280,54 @@ function drawMainChart() {
   let vmin = Infinity, vmax = -Infinity;
   const mainPxArr = getMainPriceArr(a, eng);
   const benchArr = (a.is_rotation && a.rotation && Array.isArray(a.rotation.bench_nav)) ? a.rotation.bench_nav : null;
-  const scaleArrs = benchArr ? [mainPxArr, benchArr] : [mainPxArr, a.ma20, a.ma60];
-  for (let i = s; i <= e; i++) {
-    for (const arr of scaleArrs) {
-      const v = arr[i];
-      if (v !== null && v !== undefined) {
-        if (v < vmin) vmin = v;
-        if (v > vmax) vmax = v;
+  const useRelPct = Boolean(a.is_rotation && portChartMode === "pct");
+  let baseMain = null, baseBench = null;
+  if (useRelPct) {
+    for (let i = s; i <= e; i++) {
+      if (baseMain === null && mainPxArr[i] != null && mainPxArr[i] > 0) baseMain = mainPxArr[i];
+      if (benchArr && baseBench === null && benchArr[i] != null && benchArr[i] > 0) baseBench = benchArr[i];
+      if (baseMain !== null && (!benchArr || baseBench !== null)) break;
+    }
+  }
+  const toDispMain = (v) => (useRelPct && baseMain) ? (v != null ? (v / baseMain - 1.0) * 100.0 : null) : v;
+  const toDispBench = (v) => (useRelPct && baseBench) ? (v != null ? (v / baseBench - 1.0) * 100.0 : null) : v;
+  const dispMainAt = (i) => toDispMain(mainPxArr[i]);
+  const dispBenchAt = (i) => benchArr ? toDispBench(benchArr[i]) : null;
+  const fmtY = (v) => useRelPct ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : v.toFixed((a.price[e] < 20 || a.is_rotation) ? 3 : 1);
+
+  if (useRelPct) {
+    for (let i = s; i <= e; i++) {
+      const vm = dispMainAt(i);
+      if (vm !== null && vm !== undefined) {
+        if (vm < vmin) vmin = vm;
+        if (vm > vmax) vmax = vm;
+      }
+      if (benchArr) {
+        const vb = dispBenchAt(i);
+        if (vb !== null && vb !== undefined) {
+          if (vb < vmin) vmin = vb;
+          if (vb > vmax) vmax = vb;
+        }
+      }
+    }
+    if (vmin > 0) vmin = Math.min(vmin, 0);
+    if (vmax < 0) vmax = Math.max(vmax, 0);
+  } else {
+    const scaleArrs = benchArr ? [mainPxArr, benchArr] : [mainPxArr, a.ma20, a.ma60];
+    for (let i = s; i <= e; i++) {
+      for (const arr of scaleArrs) {
+        const v = arr[i];
+        if (v !== null && v !== undefined) {
+          if (v < vmin) vmin = v;
+          if (v > vmax) vmax = v;
+        }
       }
     }
   }
   const spanV = (vmax - vmin) || 1;
   vmin -= spanV * 0.08;
   vmax += spanV * 0.14; // Reserve crisp headroom for holding-wave interval brackets
-  mainScale = { vmin, vmax, w, h };
+  mainScale = { vmin, vmax, w, h, useRelPct, baseMain: baseMain || 1.0 };
 
   const { waves, changes, changeByIdx } = analyzePositionWavesAndChanges(a, eng);
 
@@ -3214,7 +3361,16 @@ function drawMainChart() {
     const v = vmin + (vmax - vmin) * (g / 5);
     const y = valToY(v, vmin, vmax, M_MAIN, h);
     ctx.beginPath(); ctx.moveTo(M_MAIN.l, y); ctx.lineTo(w - M_MAIN.r, y); ctx.stroke();
-    ctx.fillText(v.toFixed(a.price[e] < 20 ? 3 : 1), w - M_MAIN.r + 5, y + 3);
+    ctx.fillText(fmtY(v), w - M_MAIN.r + 5, y + 3);
+  }
+  if (useRelPct && vmin < 0 && vmax > 0) {
+    const y0 = valToY(0, vmin, vmax, M_MAIN, h);
+    ctx.save();
+    ctx.strokeStyle = "rgba(148,163,184,0.38)";
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(M_MAIN.l, y0); ctx.lineTo(w - M_MAIN.r, y0); ctx.stroke();
+    ctx.restore();
   }
 
   // Vertical date grid
@@ -3227,22 +3383,23 @@ function drawMainChart() {
     ctx.fillText(a.dates[idx], x, h - 5);
   }
 
-  const drawSeries = (arr, color, lw) => {
+  const drawSeriesFn = (getter, color, lw) => {
     ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.beginPath();
     let started = false;
     for (let i = s; i <= e; i++) {
-      const v = arr[i];
+      const v = getter(i);
       if (v === null || v === undefined) { started = false; continue; }
       const x = idxToX(i, s, e, M_MAIN, w), y = valToY(v, vmin, vmax, M_MAIN, h);
       if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
     }
     ctx.stroke();
   };
+  const drawSeries = (arr, color, lw) => drawSeriesFn((i) => arr[i], color, lw);
 
   if (benchArr) {
     ctx.save();
     ctx.setLineDash([5, 3]);
-    drawSeries(benchArr, "rgba(148,163,184,0.75)", 1.3);
+    drawSeriesFn(dispBenchAt, "rgba(148,163,184,0.75)", 1.3);
     ctx.restore();
   } else {
     drawSeries(a.ma60, "#a855f7", 1.1);
@@ -3253,10 +3410,10 @@ function drawMainChart() {
   if (Array.isArray(engStop)) {
     ctx.save();
     ctx.setLineDash([4, 3]);
-    drawSeries(engStop, "rgba(251,113,133,0.78)", 1.2);
+    drawSeriesFn((i) => toDispMain(engStop[i]), "rgba(251,113,133,0.78)", 1.2);
     ctx.restore();
   }
-  drawSeries(mainPxArr, "#f8fafc", 1.9);
+  drawSeriesFn(dispMainAt, "#f8fafc", 1.9);
 
   // Holding-Wave Interval Brackets & Labels (top band, collision-guarded)
   ctx.save();
@@ -3313,12 +3470,13 @@ function drawMainChart() {
     }
   }
 
-  // Position Change-Day Markers (▲ Buy/Add, ▼ Exit/Stop/Trim) on Main Price Curve
-  let lastUpTagRight = -999, lastDnTagRight = -999;
+  // Position Change-Day Markers (▲ Buy/Add, ▼ Exit/Stop/Trim) on Main Price Curve with 2D anti-overlap staggering
+  const placedTags = [];
+  const tagCollides = (x1, y1, x2, y2) => placedTags.some(b => !(x2 + 3 < b.x1 || x1 - 3 > b.x2 || y2 + 2 < b.y1 || y1 - 2 > b.y2));
   const showChangeTags = (e - s) <= 600;
   for (const ch of changes) {
     if (ch.idx < s || ch.idx > e) continue;
-    const pv = mainPxArr[ch.idx];
+    const pv = dispMainAt(ch.idx);
     if (pv === null || pv === undefined) continue;
     const cx = idxToX(ch.idx, s, e, M_MAIN, w);
     const cy = valToY(pv, vmin, vmax, M_MAIN, h);
@@ -3336,22 +3494,37 @@ function drawMainChart() {
     ctx.fill();
     ctx.strokeStyle = "#0b0e14"; ctx.lineWidth = 1; ctx.stroke();
 
-    // Small tag with date & action when not overcrowded
+    // Small tag with date & action: try 3 staggered vertical tiers so adjacent tags never collide
     if (showChangeTags) {
       const txt = (e - s) <= 280 ? `${ch.shortTag} ${ch.date.slice(5)}` : ch.shortTag;
       ctx.font = "bold 9px ui-monospace, monospace";
       const tw = ctx.measureText(txt).width + 6;
+      const th = 12;
       const tx = Math.max(M_MAIN.l + 2, Math.min(w - M_MAIN.r - tw - 2, cx - tw / 2));
-      const ty = ch.isUp ? Math.min(h - M_MAIN.b - 14, triY + 5) : Math.max(M_MAIN.t + 20, triY - 17);
-      const lastR = ch.isUp ? lastUpTagRight : lastDnTagRight;
-      if (tx >= lastR + 4) {
-        ctx.fillStyle = "rgba(11,14,20,0.85)";
-        ctx.fillRect(tx, ty, tw, 12);
+      const baseTy = ch.isUp ? Math.min(h - M_MAIN.b - 14, triY + 5) : Math.max(M_MAIN.t + 20, triY - 17);
+      const offsets = ch.isUp ? [0, 14, 28] : [0, -14, -28];
+      let chosenTy = null;
+      for (const dy of offsets) {
+        const candTy = baseTy + dy;
+        if (candTy < M_MAIN.t + 19 || candTy + th > h - M_MAIN.b - 2) continue;
+        if (!tagCollides(tx, candTy, tx + tw, candTy + th)) {
+          chosenTy = candTy;
+          break;
+        }
+      }
+      if (chosenTy !== null) {
+        if (Math.abs(chosenTy - baseTy) >= 12) {
+          ctx.strokeStyle = ch.color; ctx.globalAlpha = 0.45; ctx.lineWidth = 0.8;
+          ctx.beginPath(); ctx.moveTo(cx, triY); ctx.lineTo(cx, ch.isUp ? chosenTy : chosenTy + th); ctx.stroke();
+          ctx.globalAlpha = 1.0;
+        }
+        ctx.fillStyle = "rgba(11,14,20,0.88)";
+        ctx.fillRect(tx, chosenTy, tw, th);
         ctx.strokeStyle = ch.color; ctx.lineWidth = 0.8;
-        ctx.strokeRect(tx, ty, tw, 12);
+        ctx.strokeRect(tx, chosenTy, tw, th);
         ctx.fillStyle = ch.color; ctx.textAlign = "left";
-        ctx.fillText(txt, tx + 3, ty + 9);
-        if (ch.isUp) lastUpTagRight = tx + tw; else lastDnTagRight = tx + tw;
+        ctx.fillText(txt, tx + 3, chosenTy + 9);
+        placedTags.push({ x1: tx, y1: chosenTy, x2: tx + tw, y2: chosenTy + th });
       }
     }
   }
@@ -3366,16 +3539,17 @@ function drawMainChart() {
     ctx.save();
     if (isPreview) ctx.setLineDash([4, 3]);
     if (dr.type === "hline") {
-      const y = valToY(dr.p1.v, vmin, vmax, M_MAIN, h);
+      const dv1 = toDispMain(dr.p1.v);
+      const y = valToY(dv1, vmin, vmax, M_MAIN, h);
       ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.4;
       ctx.beginPath(); ctx.moveTo(M_MAIN.l, y); ctx.lineTo(w - M_MAIN.r, y); ctx.stroke();
       ctx.fillStyle = "#0284c7"; ctx.fillRect(w - M_MAIN.r, y - 8, M_MAIN.r - 2, 16);
       ctx.fillStyle = "#fff"; ctx.font = "10px ui-monospace, monospace"; ctx.textAlign = "left";
-      ctx.fillText(dr.p1.v.toFixed(a.price[e] < 20 ? 3 : 1), w - M_MAIN.r + 4, y + 3);
+      ctx.fillText(fmtY(dv1), w - M_MAIN.r + 4, y + 3);
     } else if (dr.p2) {
       const i1 = dateMap[dr.p1.d] ?? s, i2 = dateMap[dr.p2.d] ?? e;
-      const x1 = idxToX(i1, s, e, M_MAIN, w), y1 = valToY(dr.p1.v, vmin, vmax, M_MAIN, h);
-      const x2 = idxToX(i2, s, e, M_MAIN, w), y2 = valToY(dr.p2.v, vmin, vmax, M_MAIN, h);
+      const x1 = idxToX(i1, s, e, M_MAIN, w), y1 = valToY(toDispMain(dr.p1.v), vmin, vmax, M_MAIN, h);
+      const x2 = idxToX(i2, s, e, M_MAIN, w), y2 = valToY(toDispMain(dr.p2.v), vmin, vmax, M_MAIN, h);
       const pct = ((dr.p2.v - dr.p1.v) / Math.max(1e-9, dr.p1.v) * 100).toFixed(2);
       const days = Math.abs(i2 - i1);
 
@@ -3391,12 +3565,13 @@ function drawMainChart() {
         const xL = Math.min(x1, x2), xR = Math.max(x1, x2);
         lvls.forEach(lv => {
           const fv = dr.p2.v + (dr.p1.v - dr.p2.v) * lv;
-          const fy = valToY(fv, vmin, vmax, M_MAIN, h);
+          const dfv = toDispMain(fv);
+          const fy = valToY(dfv, vmin, vmax, M_MAIN, h);
           ctx.strokeStyle = lv === 0.618 || lv === 0.382 ? "#f59e0b" : "#64748b";
           ctx.lineWidth = lv === 0.618 ? 1.4 : 1;
           ctx.beginPath(); ctx.moveTo(xL, fy); ctx.lineTo(xR, fy); ctx.stroke();
           ctx.fillStyle = "#e2e8f0"; ctx.font = "10px ui-monospace, monospace"; ctx.textAlign = "left";
-          ctx.fillText(`${(lv*100).toFixed(1)}% (${fv.toFixed(a.price[e]<20?3:1)})`, xL + 4, fy - 3);
+          ctx.fillText(`${(lv*100).toFixed(1)}% (${fmtY(dfv)})`, xL + 4, fy - 3);
         });
       } else if (dr.type === "measure") {
         const rx = Math.min(x1, x2), ry = Math.min(y1, y2), rw = Math.abs(x2 - x1), rh = Math.abs(y2 - y1);
@@ -3422,7 +3597,7 @@ function drawMainChart() {
   // Pinned Date Position Line
   if (pinnedIdx !== null && pinnedIdx >= s && pinnedIdx <= e) {
     const pxX = idxToX(pinnedIdx, s, e, M_MAIN, w);
-    const pv = mainPxArr[pinnedIdx];
+    const pv = dispMainAt(pinnedIdx);
     ctx.save();
     ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(pxX, M_MAIN.t); ctx.lineTo(pxX, h - M_MAIN.b); ctx.stroke();
@@ -3450,7 +3625,7 @@ function drawMainChart() {
     if (r2 >= s && r1 <= e) {
       const rx1 = idxToX(r1, s, e, M_MAIN, w);
       const rx2 = idxToX(r2, s, e, M_MAIN, w);
-      const up = (a.price[raw2] ?? 0) >= (a.price[raw1] ?? 0);
+      const up = (mainPxArr[raw2] ?? 0) >= (mainPxArr[raw1] ?? 0);
       ctx.save();
       ctx.fillStyle = up ? "rgba(239,83,80,0.14)" : "rgba(38,166,154,0.14)";
       ctx.fillRect(rx1, M_MAIN.t, Math.max(2, rx2 - rx1), h - M_MAIN.t - M_MAIN.b);
@@ -3461,9 +3636,10 @@ function drawMainChart() {
       ctx.moveTo(rx2, M_MAIN.t); ctx.lineTo(rx2, h - M_MAIN.b);
       ctx.stroke(); ctx.setLineDash([]);
       [raw1, raw2].forEach(ri => {
-        if (ri >= s && ri <= e && a.price[ri] !== null) {
+        const rv = dispMainAt(ri);
+        if (ri >= s && ri <= e && rv !== null && rv !== undefined) {
           const pxX = idxToX(ri, s, e, M_MAIN, w);
-          const pyY = valToY(a.price[ri], vmin, vmax, M_MAIN, h);
+          const pyY = valToY(rv, vmin, vmax, M_MAIN, h);
           ctx.fillStyle = up ? "#ef5350" : "#26a69a";
           ctx.beginPath(); ctx.arc(pxX, pyY, 4.2, 0, Math.PI * 2); ctx.fill();
           ctx.strokeStyle = "#0b0e14"; ctx.lineWidth = 1.5; ctx.stroke();
@@ -3488,8 +3664,8 @@ function drawMainChart() {
   const defIdx = pinnedIdx !== null ? pinnedIdx : e;
   const hi = Math.max(s, Math.min(e, hoverIdx >= 0 ? hoverIdx : defIdx));
   const hx = idxToX(hi, s, e, M_MAIN, w);
-  const hv = mainPxArr[hi];
-  if (hv !== null) {
+  const hv = dispMainAt(hi);
+  if (hv !== null && hv !== undefined) {
     const hy = valToY(hv, vmin, vmax, M_MAIN, h);
     ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = "#64748b"; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(hx, M_MAIN.t); ctx.lineTo(hx, h - M_MAIN.b); ctx.stroke();
@@ -3505,7 +3681,7 @@ function drawMainChart() {
     }
     ctx.fillStyle = "#3b82f6"; ctx.fillRect(w - M_MAIN.r, hy - 8, M_MAIN.r - 2, 16);
     ctx.fillStyle = "#fff"; ctx.font = "10px ui-monospace, monospace"; ctx.textAlign = "left";
-    ctx.fillText(hv.toFixed(hv < 20 ? 3 : 1), w - M_MAIN.r + 4, hy + 3);
+    ctx.fillText(fmtY(hv), w - M_MAIN.r + 4, hy + 3);
   }
   // Live X-axis hover date pill (always follows mouse without needing click)
   if (hoverIdx >= 0 && hi !== pinnedIdx && a.dates[hi]) {
@@ -3548,15 +3724,24 @@ function drawMainChart() {
   if (a.is_rotation) {
     const bNavHi = benchArr ? benchArr[hi] : null;
     const hTxt = formatHoldingsShort(a, eng, hi);
+    const pctMainHi = useRelPct ? dispMainAt(hi) : null;
+    const pctBenchHi = useRelPct ? dispBenchAt(hi) : null;
+    const alphaHi = (pctMainHi != null && pctBenchHi != null) ? (pctMainHi - pctBenchHi) : null;
+    const navHudHtml = useRelPct
+      ? `<span>区间策略 <b style="color:${(pctMainHi ?? 0) >= 0 ? '#fca5a5' : '#5eead4'}">${pctMainHi != null ? ((pctMainHi >= 0 ? '+' : '') + pctMainHi.toFixed(2) + '%') : '-'}</b></span>` +
+        `<span style="color:#94a3b8">虚线${a.rotation?.bench_name || "基准"} <b>${pctBenchHi != null ? ((pctBenchHi >= 0 ? '+' : '') + pctBenchHi.toFixed(2) + '%') : '-'}</b></span>` +
+        (alphaHi != null ? `<span style="color:${alphaHi >= 0 ? '#fde68a' : '#94a3b8'}">超额 <b>${alphaHi >= 0 ? '+' : ''}${alphaHi.toFixed(2)}%</b></span>` : ``) +
+        `<span style="color:#64748b;font-size:10px;">(净值 ${mainPxArr[hi] != null ? mainPxArr[hi].toFixed(3) : "-"})</span>`
+      : `<span>净值 <b style="color:#fff">${mainPxArr[hi] != null ? mainPxArr[hi].toFixed(3) : "-"}</b></span>` +
+        `<span style="color:#94a3b8">虚线${a.rotation?.bench_name || "基准"} <b>${bNavHi != null ? bNavHi.toFixed(3) : "-"}</b></span>`;
     document.getElementById("mainHud").innerHTML =
       `<span style="color:#fff;font-weight:700;">${a.dates[hi]}</span>` +
-      `<span>净值 <b style="color:#fff">${mainPxArr[hi] != null ? mainPxArr[hi].toFixed(3) : "-"}</b></span>` +
-      `<span style="color:#94a3b8">虚线${a.rotation?.bench_name || "基准"} <b>${bNavHi != null ? bNavHi.toFixed(3) : "-"}</b></span>` +
+      navHudHtml +
       `<span style="color:${posTxtCol}">当日仓位 <b>${curP}%</b></span>` +
       `<span style="color:#fca5a5;">当日持仓 <b>${hTxt}</b></span>` +
       chgHudPart +
       `<span style="margin-left:4px;padding-left:6px;border-left:1px solid #2a3346;display:inline-flex;align-items:center;gap:6px;">` +
-        swatch(5, "红底=持仓期(悬停看当日持仓)") +
+        swatch(5, "红底=持仓期") +
         `<span style="color:#64748b;font-size:10px;">黑底=空仓</span>` +
       `</span>`;
   } else {
@@ -4237,7 +4422,8 @@ function bindChartEvents() {
       return;
     }
     const idx = xToIdx(x, viewStart, viewEnd, M_MAIN, mainScale.w);
-    const val = yToVal(y, mainScale.vmin, mainScale.vmax, M_MAIN, mainScale.h);
+    const rawDispVal = yToVal(y, mainScale.vmin, mainScale.vmax, M_MAIN, mainScale.h);
+    const val = mainScale.useRelPct ? (mainScale.baseMain * (1.0 + rawDispVal / 100.0)) : rawDispVal;
 
     if (curTool === "measure" || (curTool === "crosshair" && e.shiftKey)) {
       if (curTool === "measure" && pendingP1 && !isDraggingRange) {
@@ -4347,7 +4533,8 @@ function bindChartEvents() {
       return;
     }
     const idx = xToIdx(x, viewStart, viewEnd, M_MAIN, mainScale.w);
-    const val = yToVal(y, mainScale.vmin, mainScale.vmax, M_MAIN, mainScale.h);
+    const rawDispVal = yToVal(y, mainScale.vmin, mainScale.vmax, M_MAIN, mainScale.h);
+    const val = mainScale.useRelPct ? (mainScale.baseMain * (1.0 + rawDispVal / 100.0)) : rawDispVal;
     hoverIdx = idx; obsHoverIdx = idx;
     mousePt = { x, y, idx, val };
     drawAll();
@@ -4582,59 +4769,60 @@ const TERM_GLOSSARY = {
       `</div><div class="tt-tip-foot">💡 实盘用法：默认关闭以保持原版信号纯净；对回撤敏感或操作 A股/黄金/原油 时建议开启，按标的独立记忆。</div>`,
   },
   cash_yield: {
-    title: "💰 闲置短债 / 货币吃息（+3% 年化模拟开关）",
+    title: "💰 闲置短债 / 货币吃息（+1.5% 年化模拟开关）",
     desc: `4 大宏观标的组合平均有 <b>38%~59%</b> 的时间存在闲置资金，本开关用于量化“空仓期不让现金闲置”的复利增厚：<br/>` +
       `<div class="tt-sched">` +
       `<div class="tt-sched-row"><span><b>关闭（闲置现金 0%）</b></span><span class="tt-freq">最保守纯策略口径，仅统计风险资产端买卖收益</span></div>` +
-      `<div class="tt-sched-row"><span><b>开启（+3% 短债吃息）</b></span><span class="tt-freq" style="color:#6ee7b7;">闲置仓位按保守 3% 年化计息 · 稳健档 OOS 夏普直达 1.97</span></div>` +
+      `<div class="tt-sched-row"><span><b>开启（+1.5% 短债吃息）</b></span><span class="tt-freq" style="color:#6ee7b7;">按当前人民币低利率环境保守按 1.5% 年化计息（1Y国债/货基约 1.0%~1.5%）</span></div>` +
       `<div class="tt-sched-row"><span><b>国内实盘停泊工具</b></span><span class="tt-freq">短融 ETF (511360) / 国债 ETF (511010) / 银华日利 (511880)</span></div>` +
-      `<div class="tt-sched-row"><span><b>海外实盘停泊工具</b></span><span class="tt-freq">美债超短债 ETF (SGOV / BIL) · T+0 高流动性</span></div>` +
+      `<div class="tt-sched-row"><span><b>海外实盘停泊工具</b></span><span class="tt-freq">美债超短债 ETF (SGOV / BIL) · T+0 高流动性，人民币本位需另计汇率波动</span></div>` +
       `</div><div class="tt-tip-foot">💡 实盘用法：空仓出来的资金随手买进短债/货币 ETF，下周五出多头信号再卖出切回标的。</div>`,
   },
   port_smart: {
-    title: "🚀 动态活跃等权（单标上限 50% · 推荐进取档）",
-    desc: `利用 4 大宏观标的 OOS 相关性全部 &lt;0.14 的正交优势，把空仓标的的闲置资金自动向有信号的标的倾斜：<br/>` +
+    title: "🚀 动态活跃等权（单标上限 50% · 进取档）",
+    desc: `利用 4 大宏观标的天然低相关正交优势，把空仓标的的闲置资金自动向有信号的标的倾斜：<br/>` +
       `<div class="tt-sched">` +
       `<div class="tt-sched-row"><span><b>分配公式</b></span><span class="tt-freq">单标权重 = 单标信号仓位 × 50%（四标总和 &gt;100% 时等比归一化）</span></div>` +
-      `<div class="tt-sched-row"><span><b>资金利用率</b></span><span class="tt-freq" style="color:#fbbf24;">平均持仓约 61.5%（比静态等权提升约 20 个百分点）</span></div>` +
-      `<div class="tt-sched-row"><span><b>OOS 实测（2022–2026）</b></span><span class="tt-freq" style="color:#ef5350;">年化 +18.34% (+3%短债 +19.69%) · 夏普 1.62 (1.72) · 回撤 -13.8%</span></div>` +
-      `</div><div class="tt-tip-foot">💡 实盘用法：追求高复利增长的首选档位，零参数过拟合；按今日行动雷达给出的百分比直接配仓即可。</div>`,
+      `<div class="tt-sched-row"><span><b>资金利用率</b></span><span class="tt-freq" style="color:#fbbf24;">平均持仓约 61.4%（渐进+防飞刀默认口径）</span></div>` +
+      `<div class="tt-sched-row"><span><b>OOS 实测（2022–2026）</b></span><span class="tt-freq" style="color:#ef5350;">年化 +13.73% (+1.5%短债 +14.39%) · 夏普 1.15 (1.20) · 回撤 -16.53%</span></div>` +
+      `</div><div class="tt-tip-foot">💡 实盘用法：不按波动率降权，牛市弹性最高但原油高波时回撤也更深。</div>`,
   },
   port_vote23: {
-    title: "🛡️ 稳健等权 4 标的（各 25% · 极致低波档）",
+    title: "🛡️ 稳健等权 4 标的（各 25% · 最低换手）",
     desc: `为 A股、纳指、黄金、原油 各自固定划拨 25% 资金池，彼此独立运行、互不挤占：<br/>` +
       `<div class="tt-sched">` +
-      `<div class="tt-sched-row"><span><b>分配公式</b></span><span class="tt-freq">单标权重 = 单标信号仓位 × 25%（平均总仓约 41.3%）</span></div>` +
-      `<div class="tt-sched-row"><span><b>OOS 实测（2022–2026）</b></span><span class="tt-freq" style="color:#6ee7b7;">年化 +12.88% (+3%短债 +14.87%) · 夏普 1.72 (1.97) · 回撤仅 -7.16%</span></div>` +
-      `<div class="tt-sched-row"><span><b>换手与摩擦</b></span><span class="tt-freq">年化换手仅 ~3.1 倍，打理最省心</span></div>` +
-      `</div><div class="tt-tip-foot">💡 实盘用法：适合大资金或厌恶回撤的稳健配置，配合 58% 闲置资金买短债 ETF 体验极佳。</div>`,
+      `<div class="tt-sched-row"><span><b>分配公式</b></span><span class="tt-freq">单标权重 = 单标信号仓位 × 25%（平均总仓约 40.0%）</span></div>` +
+      `<div class="tt-sched-row"><span><b>OOS 实测（2022–2026）</b></span><span class="tt-freq" style="color:#6ee7b7;">年化 +10.06% (+1.5%短债 +11.06%) · 夏普 1.33 (1.45) · 回撤 -10.10%</span></div>` +
+      `<div class="tt-sched-row"><span><b>换手与摩擦</b></span><span class="tt-freq">年化换手仅 ~3.6 倍，分账户打理最省心</span></div>` +
+      `</div><div class="tt-tip-foot">💡 实盘用法：适合分账户独立操作、追求极低换手的配置。</div>`,
   },
   port_consensus: {
-    title: "⚖️ 风险平价 4 标的（按 1/Vol60 分配预算）",
+    title: "⚖️ 风险平价 4 标的（按 1/Vol60 · 极低回撤档）",
     desc: `每周五按 4 个标的过去 60 日年化波动率的倒数动态分配风险预算，让每个资产对组合波动的贡献均等：<br/>` +
       `<div class="tt-sched">` +
       `<div class="tt-sched-row"><span><b>核心作用</b></span><span class="tt-freq">自动压低高波原油(Vol~35%)权重，抬高稳健黄金/指数权重</span></div>` +
-      `<div class="tt-sched-row"><span><b>OOS 实测（2022–2026）</b></span><span class="tt-freq" style="color:#7dd3fc;">年化 +12.83% (+3%短债 +14.73%) · 夏普 1.73 (1.97) · 回撤 -7.7%</span></div>` +
-      `</div><div class="tt-tip-foot">💡 实盘用法：当原油/股指剧烈震荡时，比固定等权更平滑，适合机构级全天候配置思路。</div>`,
+      `<div class="tt-sched-row"><span><b>OOS 实测（2022–2026）</b></span><span class="tt-freq" style="color:#7dd3fc;">年化 +10.54% (+1.5%短债 +11.52%) · 夏普 1.51 (1.65) · 回撤 -6.95%</span></div>` +
+      `</div><div class="tt-tip-foot">💡 实盘用法：19 年全周期最大回撤仅 -6.8%，适合大资金与厌恶回撤的稳健压舱石。</div>`,
   },
   port_rank756: {
-    title: "⚡ 动态活跃风险平价（单标上限 50%）",
-    desc: `融合「风险平价 1/Vol60」与「活跃资金倾斜」：既按波动率倒数控风险，又在部分标的空仓时将资金向活跃标的放大（上限 50%）：<br/>` +
+    title: "⚡ 动态活跃风险平价（单标上限 50% · 推荐默认）",
+    desc: `融合「风险平价 1/Vol60」与「活跃资金倾斜」：既自动压低高波原油权重，又在部分标的空仓时将闲置资金向活跃标的放大（上限 50%）：<br/>` +
       `<div class="tt-sched">` +
-      `<div class="tt-sched-row"><span><b>OOS 实测（2022–2026）</b></span><span class="tt-freq" style="color:#fbbf24;">年化 +16.50% (+3%短债 +17.88%) · 夏普 1.61 (1.73) · 回撤 -12.1%</span></div>` +
-      `</div><div class="tt-tip-foot">💡 实盘用法：想比稳健档多赚收益、又不想在原油上压太重仓位时的折中进阶选择。</div>`,
+      `<div class="tt-sched-row"><span><b>资金利用率</b></span><span class="tt-freq" style="color:#fbbf24;">平均持仓约 59.5%（渐进+防飞刀默认口径）</span></div>` +
+      `<div class="tt-sched-row"><span><b>OOS 实测（2022–2026）</b></span><span class="tt-freq" style="color:#fbbf24;">年化 +13.86% (+1.5%短债 +14.56%) · 夏普 1.36 (1.42) · 回撤 -10.89%</span></div>` +
+      `</div><div class="tt-tip-foot">💡 实盘用法：19 年样本前/样本外双盲测均跑赢等权 50% 且最大回撤压低约 5~6 个百分点，攻守综合最优默认档。</div>`,
   },
   port_soft: {
     title: "🎯 均衡活跃等权（单标上限 40%）",
     desc: `介于稳健等权(25%上限)与进取活跃等权(50%上限)之间的攻守均衡档：<br/>` +
       `<div class="tt-sched">` +
       `<div class="tt-sched-row"><span><b>分配公式</b></span><span class="tt-freq">单标权重 = 单标信号仓位 × 40%（总和 &gt;100% 等比归一化）</span></div>` +
-      `<div class="tt-sched-row"><span><b>OOS 实测（2022–2026）</b></span><span class="tt-freq" style="color:#86efac;">年化 +16.76% (+3%短债 +18.25%) · 夏普 1.61 (1.73) · 回撤 -11.5%</span></div>` +
+      `<div class="tt-sched-row"><span><b>OOS 实测（2022–2026）</b></span><span class="tt-freq" style="color:#86efac;">年化 +13.18% (+1.5%短债 +13.93%) · 夏普 1.21 (1.27) · 回撤 -15.58%</span></div>` +
       `</div><div class="tt-tip-foot">💡 实盘用法：希望单资产风险敞口严格不超过 40%、同时保持较高资金利用率时选用。</div>`,
   },
   port_binary: {
     title: "📊 4 标的等权买入持有（无择时对照基准）",
-    desc: `始终按 A股 25% + 纳指 25% + 黄金 25% + 原油 25% 满仓持有、不做任何宏观择时与止损，专门用于检验宏观择时带来的超额夏普与回撤压缩幅度（OOS 年化 +8.48% / 夏普 0.64 / 回撤 -19.8%）。`,
+    desc: `始终按 A股 25% + 纳指 25% + 黄金 25% + 原油 25% 满仓持有、不做任何宏观择时与止损，专门用于检验宏观择时带来的超额夏普与回撤压缩幅度（OOS 年化 +8.81% / 夏普 0.66 / 回撤 -19.67%）。`,
   },
   rot_smart: {
     title: "✨ v5.4 严守总阀 Top3 行业轮动（观察热门主线）",
@@ -4676,6 +4864,7 @@ const TERM_GLOSSARY = {
       `<div class="tt-sched-row"><span>银行间 FDR007 / 中国 10Y 国债</span><span class="tt-freq">日更 · 工作日 17:30 后</span></div>` +
       `<div class="tt-sched-row"><span>A股股债利差 (CN_EBS)</span><span class="tt-freq">日更 · 交易日 18:00 后</span></div>` +
       `<div class="tt-sched-row"><span>沪市两融余额 (MARGIN_SH)</span><span class="tt-freq">日更 · 次日 08:30（滞后1日）</span></div>` +
+      `<div class="tt-sched-row"><span>中国狭义货币 M1 同比 (CN_M1_YOY)</span><span class="tt-freq" style="color:#94a3b8;">月更 · 次月 10~15 日（严格滞后45日）</span></div>` +
       `<div class="tt-sched-row"><span>全A中位数 PE(TTM) 背景参考</span><span class="tt-freq">周/月频 · 滞后1期</span></div>` +
       `</div><div class="tt-tip-foot">💡 最佳点击时间：A股交易日 <b>15:20 后</b> 即可刷新全部核心打分；强制直连国内接口。</div>`,
   },
@@ -4711,13 +4900,13 @@ const TERM_GLOSSARY = {
   chg20: { title: "20日变（近1个月变化量）", desc: "当前值减去20个交易日前的值，纯展示列、不直接参与打分，用于观察该指标近1个月是在改善还是走弱。" },
   strength: { title: "单因子连续强度 (0~100)", desc: "在当前打分引擎下，该观测点独立贡献的 0~100 分值（红=偏多、黄=中性、绿=偏空）。" },
   no_lookahead: { title: "严格无未来函数 (Zero Look-Ahead)", desc: "所有滚动均值/分位只用 ≤t 日历史数据；宏观数据强制施加真实发布滞后，次日执行并扣除单边10bps成本。" },
-  is_oos: { title: "样本内 (IS) vs 样本外 (OOS)", desc: "2015–2021 为样本内研究期，2022–至今为样本外盲测期。" },
+  is_oos: { title: "样本前 (PRE) / 样本内 (IS) / 样本外 (OOS)", desc: "2008–2014 为样本前长周期盲测（含 08 次贷与 11–14 震荡熊），2015–2021 为样本内研究期，2022–至今为样本外盲测期。" },
   win_rate: { title: "胜率 (Win Rate)", desc: "所有已平仓完整波段交易中，最终盈利笔数占总交易笔数的百分比。" },
   pl_ratio: { title: "盈亏比 (Payoff Ratio)", desc: "平均每笔盈利收益率 ÷ 平均每笔亏损幅度。>1.0 说明赚的时候比亏的时候多。" },
   cagr: { title: "年化复合收益率 (CAGR)", desc: "扣除双边交易摩擦（10bps/单边）且空仓按 0% 现金利息保守计算后的复合年化收益。" },
   sharpe: { title: "夏普比率 (Sharpe Ratio)", desc: "每承受 1 单位年化波动所换取的超额年化收益。>0.7 稳健，>1.0 优秀。" },
   mdd: { title: "最大回撤 (Max Drawdown)", desc: "统计区间内净值从历史最高点跌到后续最低点的最大跌幅。" },
-  blackswan: { title: "全球黑天鹅红灯监控 (实盘联锁)", desc: "监控美元银行间拆借(SOFR-IORB>10bp，2021-07前无缝拼接IOER)与信用利差压力(CCC_OAS 60日>+2%，FRED受限历史段以HYG/IEF 60日<-5%衔接压测)。双红灯齐亮时自动对 A股/纳指/原油 施加 50% 仓位上限锁，黄金不受限。" },
+  blackswan: { title: "全球黑天鹅红灯监控 (实盘联锁)", desc: "监控美元银行间拆借(SOFR-IORB>10bp，2018-04前无缝衔接FRED TEDRATE>1.0%)与信用利差压力(CCC_OAS 60日>+2%，更早历史以HYG/IEF 60日<-5%衔接压测)。双红灯齐亮时自动对 A股/纳指/原油 施加 50% 仓位上限锁，黄金不受限。" },
   sofr_iorb: { title: "SOFR - IORB 银行间流动性利差", desc: "正常在 0bp 附近；若飙升 > +10bp 说明华尔街回购市场缺钱、美元钱荒预警。" },
   ccc_oas: { title: "美国 CCC 垃圾债信用利差 (60日变动)", desc: "60日飙升 > +2% 说明高风险企业再融资冰冻，历史上常领先股灾爆发。" },
 };

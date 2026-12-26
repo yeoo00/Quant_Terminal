@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+www/
+docs/
+android/
+node_modules/
+release_apks/
+*.bak_*
+.DS_Store

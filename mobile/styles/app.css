@@ -304,6 +304,7 @@ body.in-market .mkt-header { display: flex; }
   border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: var(--shadow-sm);
+  contain: layout style paint;
 }
 
 /* Alert Banner */
@@ -762,6 +763,7 @@ body.in-market .mkt-header { display: flex; }
   position: relative;
   background: var(--chart-bg);
   border-bottom: 1px solid var(--border);
+  contain: layout style;
 }
 .chart-hud-strip {
   padding: 4px 9px;
@@ -805,23 +807,23 @@ canvas.sub-canvas-2 { display: block; width: 100%; height: 86px; }
   font-weight: 600;
 }
 
-/* Floating Eastmoney Auto-Avoiding Crosshair Tooltip (Below Wave Brackets) */
+/* Floating Eastmoney Auto-Avoiding Crosshair Tooltip (GPU-friendly, zero blur lag) */
 .cross-tooltip {
   display: none;
   position: absolute;
   top: 28px;
   left: 8px;
   z-index: 25;
-  width: 162px;
+  width: 164px;
   padding: 8px 9px;
   border-radius: 9px;
-  background: var(--glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: var(--surface);
+  opacity: 0.96;
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow);
   pointer-events: none;
   font-size: 10.5px;
+  will-change: transform;
 }
 .cross-tooltip.show { display: block; }
 .cross-tooltip.dock-right { left: auto; right: 62px; }
@@ -1112,18 +1114,142 @@ canvas.sub-canvas-2 { display: block; width: 100%; height: 86px; }
 .fac-score-fill { height: 100%; border-radius: 99px; }
 .fac-spark { width: 82px; height: 22px; display: block; }
 
-/* Backtest Matrix */
+/* Backtest Matrix (2x2 when 4 periods PRE/IS/OOS/ALL, 3-col otherwise) */
 .bt-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
   margin-bottom: 10px;
 }
+.bt-grid.four {
+  grid-template-columns: repeat(2, 1fr);
+}
 .bt-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 10px 9px;
+  padding: 10px 10px;
+  contain: layout style paint;
+}
+
+/* Live Capital Converter & Weekly Rebalance Card */
+.live-cap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  flex-wrap: wrap;
+}
+.live-cap-input {
+  width: 78px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  outline: none;
+  text-align: right;
+}
+.live-cap-input:focus { border-color: var(--accent); }
+.rebal-box {
+  margin-top: 9px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.rebal-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10.5px;
+  color: var(--sub);
+  margin-bottom: 6px;
+}
+.rebal-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+}
+
+/* Interactive Factor Detail Sheet Controls (Main-Chart Grade) */
+.fresh-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 9.5px;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: var(--sub);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.fresh-pill.fresh { color: #10b981; border-color: rgba(16, 185, 129, 0.28); background: rgba(16, 185, 129, 0.09); }
+.fresh-pill.warn { color: var(--gold); border-color: rgba(245, 166, 35, 0.32); background: var(--gold-soft); }
+.fresh-pill.stale { color: var(--up); border-color: rgba(240, 68, 82, 0.34); background: var(--up-soft); }
+.fresh-pill .fp-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+
+.fac-sheet-hud {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.fac-sheet-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 7px;
+  flex-wrap: wrap;
+}
+.fac-chart-frame {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--chart-bg);
+  margin-bottom: 8px;
+}
+.fac-detail-canvas {
+  width: 100%;
+  height: 214px;
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+}
+.fac-score-bar-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 3px 9px;
+  background: var(--chart-sub-bg);
+  border-top: 1px solid var(--border);
+  font-size: 9.5px;
+  color: var(--sub);
+}
+.fac-score-canvas {
+  width: 100%;
+  height: 64px;
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
 }
 .bt-title { font-size: 10.5px; font-weight: 700; color: var(--accent); margin-bottom: 4px; }
 .bt-cagr { font-size: 18px; font-weight: 700; line-height: 1.1; }
@@ -1340,8 +1466,7 @@ canvas.port-dd-canvas { display: block; width: 100%; height: 92px; }
   position: fixed;
   inset: 0;
   z-index: 300;
-  background: rgba(0, 0, 0, 0.56);
-  backdrop-filter: blur(3px);
+  background: rgba(0, 0, 0, 0.62);
   align-items: flex-end;
   justify-content: center;
 }

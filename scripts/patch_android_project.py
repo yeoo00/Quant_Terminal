@@ -102,8 +102,8 @@ def patch_app_gradle() -> None:
 
     # Monotonic versionCode so subsequent APK builds cleanly upgrade existing installs
     run_num = int(os.environ.get("GITHUB_RUN_NUMBER", "1") or "1")
-    ver_code = 50500 + run_num
-    ver_name = f"5.5.{run_num}"
+    ver_code = 50600 + run_num
+    ver_name = f"5.6.{run_num}"
     txt = re.sub(r"versionCode\s+\d+", f"versionCode {ver_code}", txt)
     txt = re.sub(r'versionName\s+"[^"]*"', f'versionName "{ver_name}"', txt)
 

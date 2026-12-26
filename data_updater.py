@@ -75,6 +75,7 @@ FRED_SERIES = {
     "HY_OAS": ("BAMLH0A0HYM2", 1),
     "CCC_OAS": ("BAMLH0A3HYC", 1),
     "NFCI": ("NFCI", 5),
+    "T10YIE": ("T10YIE", 1),   # [FIX P1] 补回漏配的10年期盈亏平衡通胀预期
     "T5YIFR": ("T5YIFR", 1),
     "T10Y2Y": ("T10Y2Y", 1),
 }
@@ -106,9 +107,17 @@ def _to_series(df: pd.DataFrame, date_col: str, val_col: str, name: str) -> pd.S
     return s
 
 
-def _merge_save(existing_path: Path, new_df: pd.DataFrame) -> Tuple[pd.DataFrame, int]:
+def _merge_save(
+    existing_path: Path,
+    new_df: pd.DataFrame,
+    overwrite_cols: List[str] | None = None,
+) -> Tuple[pd.DataFrame, int]:
     if existing_path.exists():
         old = pd.read_csv(existing_path, index_col=0, parse_dates=True).sort_index()
+        if overwrite_cols:
+            for col in overwrite_cols:
+                if col in old.columns and col in new_df.columns and new_df[col].notna().any():
+                    old[col] = pd.NA
         # Update overlapping dates with fresh values, keep older history intact
         combined = new_df.combine_first(old).sort_index()
     else:
@@ -147,11 +156,14 @@ def update_domestic(csv_path: Path) -> Dict[str, object]:
         end_str = today_d.strftime("%Y%m%d")
         yr_now = today_d.year
         prev_last_dt = None
+        cn10y_need_warmup = True
         if csv_path.exists():
             try:
                 old_chk = pd.read_csv(csv_path, index_col=0, parse_dates=True)
                 if "HS300_CLOSE" in old_chk.columns and old_chk["HS300_CLOSE"].notna().any():
                     prev_last_dt = old_chk["HS300_CLOSE"].dropna().index.max().date()
+                if "CN10Y" in old_chk.columns and old_chk["CN10Y"].notna().any():
+                    cn10y_need_warmup = old_chk["CN10Y"].dropna().index.min().date() > dt.date(2014, 1, 1)
             except Exception:
                 prev_last_dt = None
         if prev_last_dt is not None:
@@ -273,10 +285,12 @@ def update_domestic(csv_path: Path) -> Dict[str, object]:
 
         def _fetch_cn10y():
             # 主源：中债登官方收益率曲线（免疫东财 TLS 断连，按自然年分段兼容单次≤1年限制）
+            cn10y_start_yr = 2012 if cn10y_need_warmup else inc_start_yr
+            cn10y_start_str = "20120101" if cn10y_need_warmup else full_start_str
             try:
                 frames = []
-                for yr in range(inc_start_yr, yr_now + 1):
-                    a = max(full_start_str, f"{yr}0101")
+                for yr in range(cn10y_start_yr, yr_now + 1):
+                    a = max(cn10y_start_str, f"{yr}0101")
                     b = min(end_str, f"{yr}1231")
                     if a > b:
                         continue
@@ -291,10 +305,31 @@ def update_domestic(csv_path: Path) -> Dict[str, object]:
             except Exception:
                 pass
             # 备源：东方财富中美国债收益率
-            by = _retry(lambda: ak.bond_zh_us_yield_em(start_date=full_start_str), retries=3, base_delay=0.8)
+            by = _retry(lambda: ak.bond_zh_us_yield_em(start_date=cn10y_start_str), retries=3, base_delay=0.8)
             dc = [c for c in by.columns if "日期" in c][0]
             vc = [c for c in by.columns if "中国" in c and "10年" in c][0]
             return False, [_to_series(by, dc, vc, "CN10Y")], f"[OK] 中国10Y国债: {len(by)} 行"
+
+        def _fetch_cn_m1():
+            # 新浪宏观货币供应量（免疫东财 TLS 断连；严格施加 +45 自然日发布滞后，彻底杜绝未来函数）
+            df_m = _retry(lambda: ak.macro_china_money_supply_sina(), retries=3, base_delay=0.8)
+            if df_m is None or df_m.empty:
+                return False, [], "[SKIP] 中国M1同比: empty"
+            dt_col = "统计时间" if "统计时间" in df_m.columns else df_m.columns[0]
+            m1_cols = [c for c in df_m.columns if "M1" in str(c) and "同比" in str(c)]
+            if not m1_cols:
+                return False, [], "[SKIP] 中国M1同比: 未找到M1同比列"
+            vc = m1_cols[0]
+            dt_s = pd.to_datetime(df_m[dt_col].astype(str).str.replace(".", "-", regex=False) + "-01", errors="coerce")
+            vals = pd.to_numeric(df_m[vc], errors="coerce")
+            s = pd.Series(vals.to_numpy(), index=dt_s, name="CN_M1_YOY").dropna()
+            s = s[~s.index.duplicated(keep="last")].sort_index()
+            # 央行通常于次月 10~15 日公布上月数据；以统计月初 +45 自然日作为严格保守可用日
+            s.index = s.index + pd.Timedelta(days=45)
+            s = s[s.index >= pd.Timestamp("2012-01-01")]
+            if s.empty:
+                return False, [], "[SKIP] 中国M1同比: 清洗后为空"
+            return False, [s], f"[OK] 中国M1同比(新浪·+45d): {len(s)} 行 (最新 {s.index.max().date()})"
 
         def _fetch_fdr007():
             frames = []
@@ -360,6 +395,7 @@ def update_domestic(csv_path: Path) -> Dict[str, object]:
             jobs.append((label, _fetch_tx_pair, (sym_tx, c_close, c_amt, label, full_start_str, False)))
         jobs.extend([
             ("中国10Y国债", _fetch_cn10y, ()),
+            ("中国M1同比", _fetch_cn_m1, ()),
             ("FDR007", _fetch_fdr007, ()),
             ("全A中位数PE", _fetch_pe, ()),
             ("A股股债利差", _fetch_ebs, ()),
@@ -397,6 +433,7 @@ def update_domestic(csv_path: Path) -> Dict[str, object]:
 
         new_df = pd.concat(series_list, axis=1, sort=True).sort_index()
         merged, total_rows = _merge_save(csv_path, new_df)
+        logs.extend(audit_domestic_df(merged))
         if sec_series:
             sec_new = pd.concat(sec_series, axis=1, sort=True).sort_index()
             _merge_save(sec_path, sec_new)
@@ -552,12 +589,19 @@ def _make_fetcher(proxy: str = ""):
         return fetch_urllib, (lambda: None), "urllib(Yahoo 3线程)"
 
 
-def update_overseas(csv_path: Path, proxy: str = "") -> Dict[str, object]:
+def update_overseas(
+    csv_path: Path,
+    proxy: str = "",
+    force_full_cols: List[str] | None = None,
+) -> Dict[str, object]:
     """并发更新 Yahoo Finance（3 线程抗 403 + Cookie/Crumb 预热）+ FRED（6 线程）海外数据。"""
     import random
 
     t0 = time.time()
     logs: List[str] = []
+    force_set = set(force_full_cols or [])
+    if force_set:
+        logs.append(f"[INFO] 指定全量重拉并覆写列：{', '.join(sorted(force_set))}")
     fetch_text, close_fetcher, engine_name = _make_fetcher(proxy)
     logs.append(f"[INFO] 请求通道：{engine_name}" + (f"（代理 {proxy.strip()}）" if proxy and proxy.strip() else "（系统直连/默认网络）"))
     prev_last_dt = None
@@ -588,6 +632,7 @@ def update_overseas(csv_path: Path, proxy: str = "") -> Dict[str, object]:
     def _fetch_yahoo_one(k: str, sym: str, tz: str) -> Tuple[str, pd.Series | None, str | None]:
         enc = urllib.parse.quote(sym)
         last_err: Exception | None = None
+        use_start_ts = 1388534400 if k in force_set else start_ts
         # 错峰微延迟，避免瞬时并发触发 Yahoo 403/429
         time.sleep(random.uniform(0.08, 0.25))
         retry_plan = (
@@ -597,7 +642,7 @@ def update_overseas(csv_path: Path, proxy: str = "") -> Dict[str, object]:
         )
         for attempt, (host, prof, do_reset) in enumerate(retry_plan):
             try:
-                url = f"https://{host}/v8/finance/chart/{enc}?period1={start_ts}&period2={end_ts}&interval=1d"
+                url = f"https://{host}/v8/finance/chart/{enc}?period1={use_start_ts}&period2={end_ts}&interval=1d"
                 p = json.loads(fetch_text(url, timeout=18, is_yahoo=True, profile=prof, reset_sess=do_reset))
                 res = p["chart"]["result"][0]
                 if not res.get("timestamp"):
@@ -615,7 +660,10 @@ def update_overseas(csv_path: Path, proxy: str = "") -> Dict[str, object]:
                         cur_val = s.loc[rm_dt]
                         if (isinstance(cur_val, pd.Series) and cur_val.isna().all()) or (not isinstance(cur_val, pd.Series) and pd.isna(cur_val)):
                             s.loc[rm_dt] = float(rmp)
-                return k, s[~s.index.duplicated(keep="last")].dropna().sort_index(), None
+                s = s[~s.index.duplicated(keep="last")].dropna().sort_index()
+                if sym.endswith("=X"):
+                    s = s[s.index.day_of_week < 5]
+                return k, s, None
             except Exception as e:
                 last_err = e
                 if attempt < 2:
@@ -645,8 +693,16 @@ def update_overseas(csv_path: Path, proxy: str = "") -> Dict[str, object]:
 
     def _fetch_fred_job(k: str, sid: str, lag: int) -> Tuple[str, pd.Series | None, List[str]]:
         j_logs: List[str] = []
+        has_big_gap = False
+        if k == "US_M2" and not old_chk.empty and k in old_chk.columns:
+            s_old = old_chk[k].dropna()
+            if len(s_old) > 10:
+                max_gap = s_old.index.to_series().diff().dt.days.max()
+                has_big_gap = bool(pd.notna(max_gap) and max_gap > 45)
         need_full = (
-            old_chk.empty
+            k in force_set
+            or has_big_gap
+            or old_chk.empty
             or k not in old_chk.columns
             or not old_chk[k].notna().any()
             or old_chk[k].dropna().index.min() > pd.Timestamp("2016-01-01")
@@ -698,7 +754,10 @@ def update_overseas(csv_path: Path, proxy: str = "") -> Dict[str, object]:
         }
 
     new_df = pd.DataFrame(cols).sort_index()
-    merged, total_rows = _merge_save(csv_path, new_df)
+    overwrite_list = sorted(force_set & set(cols.keys()))
+    merged, total_rows = _merge_save(csv_path, new_df, overwrite_cols=overwrite_list)
+    audit_logs = audit_overseas_df(merged)
+    logs.extend(audit_logs)
     ref_col = "NDX" if ("NDX" in merged.columns and merged["NDX"].notna().any()) else "SPX"
     valid_idx = merged[ref_col].dropna().index
     last_dt = valid_idx.max().date().isoformat()
@@ -722,3 +781,118 @@ def update_overseas(csv_path: Path, proxy: str = "") -> Dict[str, object]:
         "added_days": added_days,
         "logs": logs,
     }
+
+
+# 已人工核实为真实历史极端行情的单日跳变（避免每次增量更新重复误报）
+_KNOWN_REAL_JUMPS = {
+    ("COPPER", "2025-07-31"),  # COMEX 精炼铜关税豁免引发的真实单日暴跌 (-22.25%)
+}
+
+
+def audit_overseas_df(df: pd.DataFrame) -> List[str]:
+    """海外底表增量更新后的自动化数据质量门禁。"""
+    warns: List[str] = []
+    # 1. 核心权益/商品单日跳变检测（防跨指数换码拼接）
+    for col, thresh in [("NDX", 0.15), ("SPX", 0.15), ("GOLD", 0.15), ("COPPER", 0.15)]:
+        if col in df.columns:
+            s = df[col].dropna()
+            s = s[s.index.day_of_week < 5]
+            ret = s.pct_change().abs()
+            bad = ret[ret > thresh]
+            if not bad.empty:
+                bad = bad[[(col, d.strftime("%Y-%m-%d")) not in _KNOWN_REAL_JUMPS for d in bad.index]]
+            if not bad.empty:
+                dt_str = bad.index[-1].strftime("%Y-%m-%d")
+                warns.append(f"[AUDIT WARN] {col} 存在异常单日跳变 {bad.iloc[-1]*100:.2f}% @ {dt_str}（请核查是否换码拼接）")
+
+    # 2. 外汇周末脏点 & 单日 >5% V型尖刺检测
+    for col in ["USDCNH", "DXY"]:
+        if col in df.columns:
+            s = df[col].dropna()
+            wknd = int((s.index.day_of_week >= 5).sum())
+            if wknd > 0:
+                warns.append(f"[AUDIT WARN] {col} 含 {wknd} 条周末行，建议清理")
+            ret = s[s.index.day_of_week < 5].pct_change().abs()
+            bad = ret[ret > 0.05]
+            if not bad.empty:
+                warns.append(f"[AUDIT WARN] {col} 存在 >5% 异常波动（最新 {bad.iloc[-1]*100:.2f}% @ {bad.index[-1].strftime('%Y-%m-%d')}）")
+
+    # 3. 月频 US_M2 断档检测（最大间隔 >45天）
+    if "US_M2" in df.columns:
+        s = df["US_M2"].dropna()
+        if len(s) > 10:
+            max_gap = int(s.index.to_series().diff().dt.days.max())
+            if max_gap > 45:
+                warns.append(f"[AUDIT WARN] US_M2 历史最大断档 {max_gap} 天（有效点 {len(s)}），建议执行 force_full_cols=['US_M2']")
+
+    # 4. 关键宏观点新鲜度检测（相对 NDX 最新日期滞后 >10 自然日告警）
+    if "NDX" in df.columns and df["NDX"].notna().any():
+        ref_dt = df["NDX"].dropna().index.max()
+        for col in ["T10YIE", "DGS10", "REAL10Y", "DXY", "GOLD", "OIL"]:
+            if col in df.columns and df[col].notna().any():
+                lag_days = (ref_dt - df[col].dropna().index.max()).days
+                if lag_days > 10:
+                    warns.append(f"[AUDIT WARN] {col} 停更滞后 {lag_days} 天（最新 {df[col].dropna().index.max().strftime('%Y-%m-%d')}）")
+
+    if not warns:
+        warns.append("[AUDIT OK] 核心行情、汇率、US_M2 与关键宏观指标均通过完整性与跳变校验")
+    return warns
+
+
+def audit_domestic_df(df: pd.DataFrame) -> List[str]:
+    """国内底表增量更新后的自动化数据质量门禁。"""
+    warns: List[str] = []
+    # 1. 核心权益指数/ETF 单日跳变检测（防换码/除权拼接异常；兼容2015东财前复权最大12.8%）
+    for col, thresh in [("HS300_CLOSE", 0.15), ("ETF510300_CLOSE", 0.15)]:
+        if col not in df.columns or not df[col].notna().any():
+            warns.append(f"[AUDIT WARN] 缺失核心行情列 {col}")
+            continue
+        s = df[col].dropna()
+        ret = s.pct_change().abs()
+        bad = ret[ret > thresh]
+        if not bad.empty:
+            warns.append(f"[AUDIT WARN] {col} 存在异常单日跳变 {bad.iloc[-1]*100:.2f}% @ {bad.index[-1].strftime('%Y-%m-%d')}")
+
+    ref_dt = df["HS300_CLOSE"].dropna().index.max() if ("HS300_CLOSE" in df.columns and df["HS300_CLOSE"].notna().any()) else None
+
+    # 2. 中国10Y国债收益率（中债登）完整性与合理区间检测
+    if "CN10Y" not in df.columns or not df["CN10Y"].notna().any():
+        warns.append("[AUDIT WARN] 缺失 CN10Y 列")
+    else:
+        s10 = df["CN10Y"].dropna()
+        if s10.index.min() > pd.Timestamp("2014-12-31"):
+            warns.append(f"[AUDIT WARN] CN10Y 起始日 {s10.index.min().strftime('%Y-%m-%d')} 晚于 2014-12-31，2015年初中美利差将缺预热期")
+        if float(s10.min()) < 0.5 or float(s10.max()) > 8.0:
+            warns.append(f"[AUDIT WARN] CN10Y 存在异常量纲/越界值 [{s10.min():.3f}, {s10.max():.3f}]")
+        if ref_dt is not None:
+            lag10 = (ref_dt - s10.index.max()).days
+            if lag10 > 10:
+                warns.append(f"[AUDIT WARN] CN10Y 停更滞后 {lag10} 天（最新 {s10.index.max().strftime('%Y-%m-%d')}）")
+
+    # 3. 月频 CN_M1_YOY（+45d 滞后）断档与新鲜度检测
+    if "CN_M1_YOY" not in df.columns or not df["CN_M1_YOY"].notna().any():
+        warns.append("[AUDIT WARN] 缺失 CN_M1_YOY 列（中国M1同比）")
+    else:
+        sm1 = df["CN_M1_YOY"].dropna()
+        if len(sm1) < 140:
+            warns.append(f"[AUDIT WARN] CN_M1_YOY 有效月频点仅 {len(sm1)} 条（建议覆盖 2012 至今）")
+        if len(sm1) > 10:
+            max_gap = int(sm1.index.to_series().diff().dt.days.max())
+            if max_gap > 45:
+                warns.append(f"[AUDIT WARN] CN_M1_YOY 历史最大断档 {max_gap} 天")
+        if ref_dt is not None:
+            lag_m1 = (ref_dt - sm1.index.max()).days
+            if lag_m1 > 45:
+                warns.append(f"[AUDIT WARN] CN_M1_YOY 停更滞后 {lag_m1} 天（最新 {sm1.index.max().strftime('%Y-%m-%d')}）")
+
+    # 4. 期指与成交额新鲜度检测
+    if ref_dt is not None:
+        for col in ["IF_MAIN_CLOSE", "HS300_AMT"]:
+            if col in df.columns and df[col].notna().any():
+                lag = (ref_dt - df[col].dropna().index.max()).days
+                if lag > 7:
+                    warns.append(f"[AUDIT WARN] {col} 滞后 {lag} 天（最新 {df[col].dropna().index.max().strftime('%Y-%m-%d')}）")
+
+    if not warns:
+        warns.append("[AUDIT OK] 国内核心行情、CN10Y 与 CN_M1_YOY(+45d) 均通过完整性与跳变校验")
+    return warns

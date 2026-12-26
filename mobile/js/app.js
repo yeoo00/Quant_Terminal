@@ -32,6 +32,7 @@
     subCount: 2,         // 1 | 2
     sub1: "score",
     sub2: "pos",
+    portRelPct: true,    // Default ON: left-edge 0% normalized return for live tracking
     overlays: {
       ma20: true,
       ma60: true,
@@ -44,7 +45,6 @@
       logScale: false,
     },
   }, S.loadJsonLS(S.LS.UI, {}));
-  // Ensure newly added overlay defaults exist
   UI.overlays = Object.assign(
     { ma20: true, ma60: true, stop: true, zone: true, waves: true, signals: true, peaks: true, colorLine: false, logScale: false },
     UI.overlays || {}
@@ -52,11 +52,12 @@
 
   let PREFS = S.loadJsonLS(S.LS.PREFS, {});
   let DRAWINGS = S.loadDrawings();
+  let liveCapitalWan = localStorage.getItem(S.LS.LIVE_CAP) || "";
 
   function saveUI() { S.saveJsonLS(S.LS.UI, UI); }
   function savePrefs() { S.saveJsonLS(S.LS.PREFS, PREFS); }
   function getPref(key) {
-    if (!PREFS[key]) PREFS[key] = E.defaultPref();
+    if (!PREFS[key]) PREFS[key] = E.defaultPref(key);
     return PREFS[key];
   }
 
@@ -66,15 +67,20 @@
   let curAsset = "CSI300_ETF";
   let curSeg = "radar";
   let viewDays = 252;
+  let portDays = 756;
   let wlSort = { key: "default", dir: -1 };
   let drawBarOpen = false;
-  let curTool = "crosshair"; // crosshair | measure | trend | hline | fib
+  let curTool = "crosshair";
   let pendingDrawing = null;
-  let rangeSel = null; // { i1, i2 }
+  let rangeSel = null;
   let mainScale = null;
   let fsOpen = false;
   let fsRotated = false;
   let lastSyncDiag = [];
+  let subSyncTimer = null;
+
+  // Interactive Factor Detail Sheet State
+  let facSheet = { idx: -1, days: 504, activeIdx: -1, map: null };
 
   const chartState = {
     market: { start: 0, end: 0, crossIdx: -1, crossLocked: false },
@@ -96,6 +102,7 @@
   function applyTheme() {
     document.documentElement.setAttribute("data-theme", UI.theme);
     document.documentElement.setAttribute("data-color-mode", UI.colorMode);
+    C.invalidateThemeCache();
     const bgHex = UI.theme === "light" ? "#f3f5f8" : "#080b11";
     const meta = document.getElementById("metaThemeColor");
     if (meta) meta.setAttribute("content", bgHex);
@@ -292,6 +299,12 @@
     document.getElementById("mktTitleName").textContent = E.SHORT_LABEL[curAsset];
     document.getElementById("mktTitleCode").textContent = `${a.code} · ${s.label.split(" ")[0]}`;
     document.getElementById("stratBadgeCnt").textContent = String(countActiveStratRules(pref));
+    const relBtn = document.getElementById("btnMktRelPct");
+    if (relBtn) {
+      relBtn.style.display = a.is_rotation ? "inline-flex" : "none";
+      relBtn.textContent = UI.portRelPct ? "区间%" : "净值";
+      relBtn.classList.toggle("on", UI.portRelPct);
+    }
     document.getElementById("btnLogScale").classList.toggle("on", UI.overlays.logScale);
     document.getElementById("btnSubCount").textContent = UI.subCount === 2 ? "双副图" : "单副图";
     document.getElementById("btnSubCount").classList.toggle("on", UI.subCount === 2);
@@ -441,6 +454,7 @@
       pendingDrawing,
       rangeSel,
       isFs: false,
+      portRelPct: UI.portRelPct,
     });
 
     // HUD strip
@@ -564,6 +578,32 @@
     const fine = E.posFineLabel(curP);
 
     if (a.is_rotation) {
+      if (a.is_portfolio) {
+        const live = buildPortfolioLiveBlock(a, s, idx);
+        const bNav = a.rotation && a.rotation.bench_nav ? a.rotation.bench_nav[idx] : null;
+        panel.innerHTML = `
+          <div class="radar-card hi">
+            <div class="radar-k">
+              <span>${isPinned ? dt + " 组合快照" : "当前 4 标的组合执行状态"} · ${s.label}</span>
+              <button class="chip-btn on" onclick="QTApp.switchTab('portfolio')">去组合总控</button>
+            </div>
+            <div class="radar-v num">
+              总仓位 <b class="${live.curPos > 0 ? "up" : "muted"}" style="font-size:15px;">${live.curPos}%</b>
+              · 闲置短债 <b>${live.idleW}%</b>
+              · 08起净值 <b>${px != null ? px.toFixed(3) : "-"}</b>${bNav != null ? ` vs 基准 <b>${bNav.toFixed(3)}</b>` : ""}
+            </div>
+          </div>
+          <div class="radar-card">
+            <div class="radar-k"><span>当日目标持仓配比与实盘换算</span><span class="mono">${dt}</span></div>
+            <div class="hero-alloc">${live.allocHtml}${live.cashHtml}</div>
+            <div class="rebal-box">
+              <div class="rebal-hdr"><b>对比上周五${live.prevDt ? " (" + live.prevDt + ")" : ""} 调仓指令</b></div>
+              <div class="rebal-list">${live.rebalHtml}</div>
+            </div>
+          </div>
+        `;
+        return;
+      }
       const hList = E.parseHoldings(s.holdings ? s.holdings[idx] : "", a.rotation);
       const bNav = a.rotation && a.rotation.bench_nav ? a.rotation.bench_nav[idx] : null;
       const holdsHtml = hList.length
@@ -573,7 +613,7 @@
         <div class="radar-card hi">
           <div class="radar-k">
             <span>${isPinned ? dt + " 轮动快照" : "当前组合/轮动执行状态"} · ${s.label}</span>
-            ${a.is_portfolio ? "" : `<button class="chip-btn on" onclick="QTApp.openSatellite('${curAsset}')">打开卫星图</button>`}
+            <button class="chip-btn on" onclick="QTApp.openSatellite('${curAsset}')">打开卫星图</button>
           </div>
           <div class="radar-v num">
             总仓位 <b class="${curP > 0 ? "up" : "muted"}" style="font-size:15px;">${curP}%</b>
@@ -781,6 +821,11 @@
       const scCol = scoreColorVar(scNum);
       const scPillTxt = scNum != null ? (o.aux_only ? `参 ${scNum}` : `${scNum}分`) : "—";
 
+      const fState = o.fresh || "fresh";
+      const fMd = (o.data_date && o.data_date.length >= 10) ? o.data_date.slice(5) : (o.data_date || "-");
+      const freqLbl = o.data_freq ? (o.data_freq + "更") : "日更";
+      const freshPill = `<span class="fresh-pill ${fState} mono"><span class="fp-dot"></span>${fMd} · ${freqLbl}</span>`;
+
       return `${sep}
         <div class="fac-card ${o.aux_only ? "aux" : ""}" onclick="QTApp.openFactorSheet(${i})">
           <div>
@@ -790,9 +835,9 @@
               ${statusBadge}
             </div>
             <div class="fac-meta">
+              ${freshPill}
               <span>门槛 ${o.threshold_text || "-"}</span>
               <span class="mono">20日 ${chgStr}</span>
-              <span class="mono">${o.data_date || ""}</span>
             </div>
           </div>
           <div class="fac-right">
@@ -833,15 +878,72 @@
     });
   }
 
-  function renderBacktestTab(bt) {
-    const el = document.getElementById("seg-backtest");
-    if (!bt) { el.innerHTML = ""; return; }
-    const cols = [
-      { key: "OOS", title: "样本外 22–26" },
-      { key: "IS", title: "样本内 15–21" },
-      { key: "ALL", title: "全周期" },
-    ];
-    el.innerHTML = `<div class="bt-grid">${cols.map(({ key, title }) => {
+  function buildPortfolioLiveBlock(p, s, idx) {
+    const hList = E.parseHoldings(s.holdings ? s.holdings[idx] : "", p.rotation);
+    const curPos = Math.round(s.pos[idx] || 0);
+    const idleW = Math.max(0, 100 - curPos);
+    const prevIdx = E.findPrevWeekIdx(p.dates, idx);
+    const prevDt = prevIdx >= 0 ? p.dates[prevIdx] : null;
+    const prevList = prevIdx >= 0 ? E.parseHoldings(s.holdings ? s.holdings[prevIdx] : "", p.rotation) : [];
+    const curMap = {}, prevMap = {};
+    hList.forEach((h) => { curMap[h.key] = h.wt; });
+    let prevTotW = 0;
+    prevList.forEach((h) => { prevMap[h.key] = h.wt; prevTotW += h.wt; });
+    const prevIdleW = Math.max(0, Math.round(100 - prevTotW));
+
+    const capNum = parseFloat(liveCapitalWan);
+    const hasCap = isFinite(capNum) && capNum > 0;
+    const fmtAmt = (pct) => hasCap ? ` <b style="color:var(--gold);">${(capNum * pct / 100).toFixed(1)}万</b>` : "";
+    const fmtDiffAmt = (dp) => hasCap ? ` / ${dp > 0 ? "+" : ""}${(capNum * dp / 100).toFixed(1)}万` : "";
+    const colors = ["#f04452", "#3b82f6", "#f5a623", "#00b578"];
+
+    const allocHtml = hList.length
+      ? hList.map((h, i) => `<span class="alloc-tag"><span class="dot-c" style="background:${colors[i % colors.length]};"></span>${h.name} <b class="num">${h.wt}%</b>${fmtAmt(h.wt)} <span class="mono muted">${h.etf}</span></span>`).join("")
+      : `<span class="muted" style="font-size:11.5px;">当前 4 大宏观标的均空仓，100%${fmtAmt(100)} 停泊闲置短债/货币 ETF。</span>`;
+    const cashHtml = idleW > 0 ? `<span class="alloc-tag"><span class="dot-c" style="background:var(--dim);"></span>短债/现金 <b class="num">${idleW}%</b>${fmtAmt(idleW)} <span class="mono muted">511360/SGOV</span></span>` : "";
+
+    const secKeys = (p.rotation && p.rotation.sector_keys) || [];
+    const secShorts = (p.rotation && p.rotation.sector_shorts) || [];
+    let rebalHtml = "";
+    if (prevIdx >= 0) {
+      const acts = [];
+      let hasAny = false;
+      for (let ci = 0; ci < secKeys.length; ci++) {
+        const k = secKeys[ci];
+        const cw = Math.round(curMap[k] || 0), pw = Math.round(prevMap[k] || 0);
+        const dw = cw - pw;
+        if (dw !== 0) {
+          hasAny = true;
+          const isBuy = dw > 0;
+          const actTxt = pw === 0 ? "新买" : (cw === 0 ? "清仓" : (isBuy ? "加仓" : "减仓"));
+          acts.push(`<span class="micro-tag ${isBuy ? "danger" : "ok"}">${isBuy ? "▲" : "▼"} ${secShorts[ci]} ${pw}%→${cw}% (${actTxt}${dw > 0 ? "+" : ""}${dw}%${fmtDiffAmt(dw)})</span>`);
+        } else if (cw > 0) {
+          acts.push(`<span class="muted mono" style="font-size:10.5px;">· ${secShorts[ci]} 维持 ${cw}%</span>`);
+        }
+      }
+      const dIdle = idleW - prevIdleW;
+      if (dIdle !== 0) {
+        hasAny = true;
+        acts.push(`<span class="micro-tag info">短债 ${prevIdleW}%→${idleW}% (${dIdle > 0 ? "申购+" : "赎回"}${dIdle}%${fmtDiffAmt(dIdle)})</span>`);
+      }
+      rebalHtml = hasAny
+        ? acts.join("")
+        : `<span class="down" style="font-weight:600;">与上周五 (${prevDt}) 持仓完全一致，本周无需调仓。</span>`;
+    } else {
+      rebalHtml = `<span class="muted">已到历史起点，无前一周持仓对照。</span>`;
+    }
+
+    return { hList, curPos, idleW, prevDt, allocHtml, cashHtml, rebalHtml, colors };
+  }
+
+  function renderBacktestGrid(bt) {
+    if (!bt) return "";
+    const cols = [];
+    if (bt.PRE) cols.push({ key: "PRE", title: "样本前 08–14" });
+    cols.push({ key: "IS", title: "样本内 15–21" });
+    cols.push({ key: "OOS", title: "样本外 22–今" });
+    cols.push({ key: "ALL", title: bt.PRE ? "全样本 08–今" : "全周期" });
+    return `<div class="bt-grid ${cols.length === 4 ? "four" : ""}">${cols.map(({ key, title }) => {
       const d = bt[key] || {};
       return `
         <div class="bt-card">
@@ -850,12 +952,16 @@
           <div class="bt-bh mono">基准 ${E.fmtSigned(d.bh_cagr || 0, 1, "%")}</div>
           <div class="bt-kv"><span>夏普</span><b class="num">${(d.sharpe || 0).toFixed(2)}</b></div>
           <div class="bt-kv"><span>回撤</span><b class="num down">${(d.mdd || 0).toFixed(1)}%</b></div>
-          <div class="bt-kv"><span>胜率</span><b class="num">${(d.win_rate || 0).toFixed(0)}%</b></div>
-          <div class="bt-kv"><span>盈亏比</span><b class="num">${(d.pl || 0).toFixed(1)}</b></div>
+          ${d.win_rate != null ? `<div class="bt-kv"><span>胜率</span><b class="num">${(d.win_rate || 0).toFixed(0)}%</b></div>` : ""}
+          ${d.pl != null ? `<div class="bt-kv"><span>盈亏比</span><b class="num">${(d.pl || 0).toFixed(1)}</b></div>` : ""}
           ${d.trades != null ? `<div class="bt-kv"><span>笔数</span><b class="num">${d.trades}</b></div>` : ""}
         </div>
       `;
     }).join("")}</div>`;
+  }
+
+  function renderBacktestTab(bt) {
+    document.getElementById("seg-backtest").innerHTML = renderBacktestGrid(bt);
   }
 
   function renderGuidanceTab(a) {
@@ -993,55 +1099,65 @@
     const n = p.dates.length;
 
     document.getElementById("portSchemeChips").innerHTML = Object.keys(p.engines).map((ek) =>
-      `<button class="pill-tab ${ek === pref.engine ? "active" : ""}" onclick="QTApp.setPortEngine('${ek}')">${p.engines[ek].label.split(" ")[0]}</button>`
+      `<button class="pill-tab ${ek === s.engKey ? "active" : ""}" onclick="QTApp.setPortEngine('${ek}')">${p.engines[ek].label.split(" ")[0]}</button>`
     ).join("");
 
     document.getElementById("portCtrlStrip").innerHTML = `
-      <button class="chip-btn ${pref.cash3 ? "gold" : ""}" onclick="QTApp.togglePref('PORTFOLIO','cash3')">3%短债吃息</button>
+      <button class="chip-btn ${pref.cash3 ? "gold" : ""}" onclick="QTApp.togglePref('PORTFOLIO','cash3')">1.5%短债吃息</button>
       <button class="chip-btn ${pref.staged ? "on" : ""}" onclick="QTApp.togglePref('PORTFOLIO','staged')">渐进建仓</button>
       <button class="chip-btn ${pref.ma20 ? "on" : ""}" onclick="QTApp.togglePref('PORTFOLIO','ma20')">防接飞刀</button>
       <button class="chip-btn ${pref.dz ? "on" : ""}" onclick="QTApp.togglePref('PORTFOLIO','dz')">死区防阴跌</button>
-      <button class="chip-btn ${pref.volMode ? "on" : ""}" onclick="QTApp.togglePref('PORTFOLIO','volMode')">15%波控</button>
     `;
 
-    const curPos = Math.round(s.pos[n - 1] || 0);
-    const idle = Math.max(0, 100 - curPos);
-    const hList = E.parseHoldings(s.holdings ? s.holdings[n - 1] : "", p.rotation);
-    const colors = ["#f04452", "#3b82f6", "#f5a623", "#00b578"];
+    const relBtn = document.getElementById("btnPortRelPct");
+    if (relBtn) {
+      relBtn.textContent = UI.portRelPct ? "区间%" : "08净值";
+      relBtn.classList.toggle("on", UI.portRelPct);
+    }
+    ["1Y", "3Y", "ALL"].forEach((k) => {
+      const b = document.getElementById("btnPortTf" + k);
+      const dVal = k === "1Y" ? 252 : (k === "3Y" ? 756 : 99999);
+      if (b) b.classList.toggle("on", portDays === dVal);
+    });
 
+    const live = buildPortfolioLiveBlock(p, s, n - 1);
     document.getElementById("portSummaryCard").innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <div>
-          <div style="font-size:11px;color:var(--sub);">${s.label}</div>
-          <div class="num up" style="font-size:24px;font-weight:700;margin-top:2px;">总仓位 ${curPos}% <span style="font-size:12px;color:var(--sub);font-weight:500;">(闲置短债 ${idle}%)</span></div>
+          <div style="font-size:11px;color:var(--sub);">${s.label}${pref.cash3 ? " · 含1.5%短债吃息" : ""}</div>
+          <div class="num up" style="font-size:24px;font-weight:700;margin-top:2px;">总仓位 ${live.curPos}% <span style="font-size:12px;color:var(--sub);font-weight:500;">(闲置短债 ${live.idleW}%)</span></div>
         </div>
       </div>
       <div class="hero-bar" style="height:8px;margin:10px 0;">
-        ${hList.map((h, i) => `<div class="hero-bar-seg" style="width:${h.wt}%;background:${colors[i % colors.length]};"></div>`).join("")}
-        <div class="hero-bar-seg" style="width:${idle}%;background:var(--border-strong);"></div>
+        ${live.hList.map((h, i) => `<div class="hero-bar-seg" style="width:${h.wt}%;background:${live.colors[i % live.colors.length]};"></div>`).join("")}
+        <div class="hero-bar-seg" style="width:${live.idleW}%;background:var(--border-strong);"></div>
       </div>
-      <div class="hero-alloc">
-        ${hList.map((h, i) => `<span class="alloc-tag"><span class="dot-c" style="background:${colors[i % colors.length]};"></span>${h.name} <b class="num">${h.wt}%</b> <span class="mono muted">${h.etf}</span></span>`).join("")}
-        <span class="alloc-tag"><span class="dot-c" style="background:var(--dim);"></span>短债/现金 <b class="num">${idle}%</b></span>
+      <div class="hero-alloc" id="portLiveAllocEl">${live.allocHtml}${live.cashHtml}</div>
+      <div class="live-cap-row">
+        <span style="color:var(--text-2);font-weight:600;">实盘总资金换算（仅存本机）</span>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <input type="number" inputmode="decimal" min="0" step="1" class="live-cap-input" placeholder="如 100" value="${liveCapitalWan.replace(/"/g, "&quot;")}" oninput="QTApp.setLiveCapital(this.value)" />
+          <span class="muted">万元</span>
+        </div>
+      </div>
+      <div class="rebal-box">
+        <div class="rebal-hdr">
+          <b>对比上周五${live.prevDt ? " (" + live.prevDt + ")" : ""} 调仓指令</b>
+          <span class="mono">周五收盘确认 · 周一执行</span>
+        </div>
+        <div class="rebal-list" id="portLiveRebalEl">${live.rebalHtml}</div>
       </div>
     `;
 
     if (resetViewport || chartState.port.end <= chartState.port.start) {
       chartState.port.end = n - 1;
-      chartState.port.start = Math.max(0, n - 756);
+      chartState.port.start = Math.max(0, n - portDays);
       chartState.port.crossIdx = -1;
       chartState.port.crossLocked = false;
     }
     drawPortfolioCharts();
 
-    const bt = s.bt || {};
-    const cols = [{ k: "OOS", t: "样本外 22–26" }, { k: "IS", t: "样本内 15–21" }, { k: "ALL", t: "全周期" }];
-    document.getElementById("portBtArea").innerHTML = `<div class="bt-grid">${cols.map(({ k, t }) => {
-      const d = bt[k] || {};
-      const cagr = (d.cagr || 0) + (pref.cash3 ? ((100 - curPos) / 100 * 3.0) * 0.5 : 0);
-      return `<div class="bt-card"><div class="bt-title">${t}</div><div class="bt-cagr num up">${E.fmtSigned(cagr, 1, "%")}</div><div class="bt-bh mono">基准 ${E.fmtSigned(d.bh_cagr || 0, 1, "%")}</div><div class="bt-kv"><span>夏普</span><b class="num">${(d.sharpe || 0).toFixed(2)}</b></div><div class="bt-kv"><span>回撤</span><b class="num down">${(d.mdd || 0).toFixed(1)}%</b></div></div>`;
-    }).join("")}</div>`;
-
+    document.getElementById("portBtArea").innerHTML = renderBacktestGrid(s.bt);
     document.getElementById("portGuideArea").innerHTML = ((p.guidance && p.guidance.notes) || []).map((t, i) =>
       `<div class="guide-card"><b class="mono accent">${String(i + 1).padStart(2, "0")}.</b> ${t}</div>`
     ).join("");
@@ -1058,7 +1174,7 @@
     const i1 = Math.max(i0 + 9, Math.min(n - 1, st.end));
     const ci = (st.crossLocked && st.crossIdx >= i0 && st.crossIdx <= i1) ? st.crossIdx : i1;
 
-    C.drawPortfolioNav(document.getElementById("portCanvas"), p, s, i0, i1, st.crossLocked ? st.crossIdx : -1);
+    C.drawPortfolioNav(document.getElementById("portCanvas"), p, s, i0, i1, st.crossLocked ? st.crossIdx : -1, UI.portRelPct);
     C.drawSubChart(document.getElementById("portDdCanvas"), "dd", {
       asset: p, slice: s, derived, i0, i1, crossIdx: st.crossLocked ? st.crossIdx : -1,
     });
@@ -1067,12 +1183,9 @@
     const bench = (p.rotation && p.rotation.bench_nav) || null;
     const retN = (nav[ci] / (nav[i0] || 1) - 1) * 100;
     const retB = bench ? (bench[ci] / (bench[i0] || 1) - 1) * 100 : null;
-    document.getElementById("portChartHud").innerHTML = `
-      <b style="color:var(--text);">${p.dates[ci]}</b>
-      <span class="warn">策略 ${E.fmtSigned(retN, 1, "%")}</span>
-      ${retB !== null ? `<span class="muted">等权基准 ${E.fmtSigned(retB, 1, "%")}</span>` : ""}
-      <span class="accent">超额 ${retB !== null ? E.fmtSigned(retN - retB, 1, "%") : "-"}</span>
-    `;
+    document.getElementById("portChartHud").innerHTML = UI.portRelPct
+      ? `<b style="color:var(--text);">${p.dates[ci]}</b> <span class="warn">区间策略 ${E.fmtSigned(retN, 1, "%")}</span> ${retB !== null ? `<span class="muted">等权基准 ${E.fmtSigned(retB, 1, "%")}</span> <span class="accent">超额 ${E.fmtSigned(retN - retB, 1, "%")}</span>` : ""}`
+      : `<b style="color:var(--text);">${p.dates[ci]}</b> <span class="warn">08起净值 ${(nav[ci] || 0).toFixed(3)}</span> ${bench ? `<span class="muted">等权基准 ${(bench[ci] || 0).toFixed(3)}</span>` : ""}`;
     document.getElementById("portDdBar").innerHTML = `
       <span><b class="accent">水下回撤</b> · 组合 vs 等权</span>
       <span>策略 ${(derived.ddStrat[ci] || 0).toFixed(1)}% / 基准 ${(derived.ddAsset[ci] || 0).toFixed(1)}%</span>
@@ -1315,32 +1428,154 @@
     openSheet("策略引擎与风控开关", engHtml + switchesHtml);
   }
 
-  function openFactorSheet(facIdx) {
+  /* ==================== INTERACTIVE MACRO FACTOR DETAIL SHEET (Touch-Scrubbable!) ==================== */
+  function renderFactorSheetView() {
+    if (facSheet.idx < 0 || !DATA) return;
     const a = DATA.assets[curAsset];
     const s = E.resolveEngineSlice(DATA, curAsset, getPref(curAsset));
-    const o = (a.observables || [])[facIdx];
+    const o = (a.observables || [])[facSheet.idx];
     if (!o) return;
-    const activeI = getActiveIdx(a);
-    const isPinned = chartState.market.crossLocked;
-    const val = (isPinned && o.series && o.series[activeI] != null) ? o.series[activeI] : o.latest;
-    const info = E.getObservableScore(o, s.engKey, activeI, isPinned);
+    const n = a.dates.length;
+    const i1 = n - 1;
+    const i0 = Math.max(0, n - facSheet.days);
+    if (facSheet.activeIdx < i0 || facSheet.activeIdx > i1) facSheet.activeIdx = i1;
+    const ai = facSheet.activeIdx;
+
+    const val = (o.series && o.series[ai] != null) ? o.series[ai] : null;
+    const prev20 = (ai >= 20 && o.series && o.series[ai - 20] != null) ? o.series[ai - 20] : null;
+    const chg20 = (val != null && prev20 != null) ? (val - prev20) : (ai === i1 ? o.chg20 : null);
+    const info = E.getObservableScore(o, s.engKey, ai, true);
     const sc = info.score;
     const scCls = sc == null ? "muted" : (sc >= s.enter ? "up" : (sc <= s.exit ? "down" : "warn"));
-    const html = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
-        <div style="display:flex;align-items:baseline;gap:10px;">
-          <span class="num accent" style="font-size:22px;font-weight:700;">${val != null ? Number(val).toFixed(2) + (o.unit || "") : "—"}</span>
-          <span class="num ${scCls}" style="font-size:15px;font-weight:700;">${o.aux_only ? "参考分 " : "得分 "}${sc != null ? Math.round(sc) : "—"}</span>
+    const statusTxt = o.aux_only
+      ? (info.okVal === 1 ? "参考符合" : "参考观望")
+      : (info.okVal === 1 ? "看多达标" : "偏空未达");
+    const statusCls = info.okVal === 1 ? (o.aux_only ? "info" : "danger") : "ok";
+
+    const hudEl = document.getElementById("facSheetHud");
+    if (hudEl) {
+      hudEl.innerHTML = `
+        <div>
+          <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+            <span class="mono" style="font-size:11.5px;font-weight:700;color:var(--text);">${a.dates[ai]}</span>
+            <span class="num accent" style="font-size:20px;font-weight:700;">${val != null ? Number(val).toFixed(2) + (o.unit || "") : "—"}</span>
+            <span class="num ${scCls}" style="font-size:13.5px;font-weight:700;">${o.aux_only ? "参 " : ""}${sc != null ? Math.round(sc) + "分" : "—"}</span>
+          </div>
+          <div class="mono muted" style="font-size:10.5px;margin-top:2px;">
+            20日 ${chg20 != null ? E.fmtSigned(Number(chg20), 2) : "—"} · Rank756 ${info.r756 ?? "-"} · Soft ${info.soft ?? "-"}
+          </div>
         </div>
-        <span class="mono muted" style="font-size:10.5px;">Rank756 ${info.r756 ?? "-"} · Soft ${info.soft ?? "-"}</span>
+        <span class="micro-tag ${statusCls}">${statusTxt}</span>
+      `;
+    }
+
+    document.querySelectorAll("#facTfBar [data-fdays]").forEach((b) => {
+      b.classList.toggle("on", parseInt(b.dataset.fdays, 10) === facSheet.days);
+    });
+
+    const canvas = document.getElementById("factorDetailCanvas");
+    if (canvas) {
+      facSheet.map = C.drawFactorDetailChart(canvas, { obs: o, dates: a.dates, i0, i1, activeIdx: ai });
+    }
+    const scCanvas = document.getElementById("factorScoreCanvas");
+    if (scCanvas) {
+      C.drawFactorScoreSubChart(scCanvas, { obs: o, i0, i1, activeIdx: ai });
+    }
+    const scHdr = document.getElementById("facScoreBarHdr");
+    if (scHdr) {
+      scHdr.innerHTML = `<span><b class="${o.aux_only ? "" : "accent"}" style="${o.aux_only ? "color:var(--purple);" : ""}">Rank756 历史分位分</b> · 看多≥55 / 偏空≤45</span><span class="mono">${info.r756 ?? "-"}分</span>`;
+    }
+  }
+
+  function bindFactorCanvasEvents(canvas) {
+    if (!canvas || canvas.__qtBound) return;
+    canvas.__qtBound = true;
+    let raf = 0;
+
+    const pickAtClientX = (clientX) => {
+      const m = facSheet.map;
+      if (!m) return;
+      const rect = canvas.getBoundingClientRect();
+      const lx = clientX - rect.left;
+      const ratio = Math.max(0, Math.min(1, (lx - m.padL) / Math.max(1, m.cw)));
+      const nextIdx = Math.round(m.s0 + ratio * (m.s1 - m.s0));
+      if (nextIdx !== facSheet.activeIdx) {
+        facSheet.activeIdx = nextIdx;
+        if (!raf) {
+          raf = requestAnimationFrame(() => { raf = 0; renderFactorSheetView(); });
+        }
+      }
+    };
+
+    canvas.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 1) {
+        e.preventDefault();
+        pickAtClientX(e.touches[0].clientX);
+      }
+    }, { passive: false });
+
+    canvas.addEventListener("touchmove", (e) => {
+      if (e.touches.length === 1) {
+        e.preventDefault();
+        pickAtClientX(e.touches[0].clientX);
+      }
+    }, { passive: false });
+
+    let mDown = false;
+    canvas.addEventListener("mousedown", (e) => { mDown = true; pickAtClientX(e.clientX); });
+    canvas.addEventListener("mousemove", (e) => { if (mDown) pickAtClientX(e.clientX); });
+    window.addEventListener("mouseup", () => { mDown = false; });
+    canvas.addEventListener("click", (e) => { pickAtClientX(e.clientX); });
+  }
+
+  function openFactorSheet(facIdx) {
+    const a = DATA.assets[curAsset];
+    const o = (a.observables || [])[facIdx];
+    if (!o) return;
+    facSheet.idx = facIdx;
+    facSheet.days = 504;
+    facSheet.activeIdx = getActiveIdx(a);
+    const fState = o.fresh || "fresh";
+    const freqLbl = o.data_freq ? (o.data_freq + "更") : "日更";
+    const freshTxt = fState === "stale" ? "已过期" : (fState === "warn" ? "略滞后" : "最新");
+    const html = `
+      <div class="fac-sheet-hud" id="facSheetHud"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+          <span class="fresh-pill ${fState} mono"><span class="fp-dot"></span>${o.data_date || "-"} · ${freqLbl} (${freshTxt})</span>
+          <span class="fresh-pill mono">门槛 ${o.threshold_text || "-"}</span>
+        </div>
+        <span class="mono muted" style="font-size:10px;">${o.aux_only ? "辅盘参考 · 不改仓" : (o.source || "") + "核心因子"}</span>
       </div>
-      <div class="mono muted" style="font-size:11px;margin-bottom:8px;">门槛 ${o.threshold_text || "-"} · 更新至 ${o.data_date || "-"}${o.aux_only ? " · 仅辅盘参考不改仓" : ""}</div>
-      <canvas id="factorDetailCanvas" style="width:100%;height:155px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;display:block;"></canvas>
+      <div class="fac-sheet-bar">
+        <div style="display:flex;gap:4px;" id="facTfBar">
+          <button class="chip-btn" data-fdays="126" onclick="QTApp.setFactorDays(126)">6月</button>
+          <button class="chip-btn" data-fdays="252" onclick="QTApp.setFactorDays(252)">1年</button>
+          <button class="chip-btn on" data-fdays="504" onclick="QTApp.setFactorDays(504)">2年</button>
+          <button class="chip-btn" data-fdays="1260" onclick="QTApp.setFactorDays(1260)">5年</button>
+          <button class="chip-btn" data-fdays="99999" onclick="QTApp.setFactorDays(99999)">全部</button>
+        </div>
+        <div style="display:flex;gap:4px;">
+          <button class="chip-btn mono" onclick="QTApp.stepFactor(-1)">‹日</button>
+          <button class="chip-btn mono" onclick="QTApp.stepFactor(1)">日›</button>
+          <button class="chip-btn mono" onclick="QTApp.stepFactor(999999)">最新</button>
+        </div>
+      </div>
+      <div class="fac-chart-frame">
+        <canvas id="factorDetailCanvas" class="fac-detail-canvas"></canvas>
+        <div class="fac-score-bar-hdr" id="facScoreBarHdr"></div>
+        <canvas id="factorScoreCanvas" class="fac-score-canvas"></canvas>
+      </div>
+      <div class="mono muted" style="font-size:10px;margin-bottom:7px;">红/紫底色带 = 满足看多门槛区间 · 在图表上按住左右滑动即可联动查数</div>
       <div style="font-size:12px;line-height:1.62;color:var(--text-2);">${o.desc || "暂无详细释义。"}</div>
     `;
     openSheet(o.name, html);
     requestAnimationFrame(() => {
-      C.drawFactorDetailChart(document.getElementById("factorDetailCanvas"), o, a.dates, activeI);
+      const c1 = document.getElementById("factorDetailCanvas");
+      const c2 = document.getElementById("factorScoreCanvas");
+      bindFactorCanvasEvents(c1);
+      bindFactorCanvasEvents(c2);
+      renderFactorSheetView();
     });
   }
 
@@ -1378,7 +1613,7 @@
         </div>
       </div>
       <div style="padding:10px;border-radius:10px;background:var(--surface-2);font-size:11.5px;line-height:1.65;margin-bottom:12px;">
-        <div><b>版本：</b>量化决策终端 Pro v5.5（IBM Plex 科研版）</div>
+        <div><b>版本：</b>量化决策终端 Pro v5.6（19年引擎 · 黑金 Grok 版）</div>
         <div><b>行情截止：</b>A股 ${m.domestic_last || "-"} ｜ 海外 ${m.overseas_last || "-"}</div>
         <div><b>数据来源：</b>${meta ? `${meta.source} (${meta.syncedAt.slice(0, 16).replace("T", " ")})` : `内置离线包 (${CFG.buildTime || "本地"})`}</div>
         <div><b>关联仓库：</b><span class="mono">${CFG.defaultRepo || "未绑定"}</span></div>
@@ -1599,6 +1834,44 @@
       renderPortfolioPage(false);
       renderHome();
     },
+    setPortDays(days) {
+      portDays = days;
+      if (DATA) {
+        const n = DATA.assets.PORTFOLIO.dates.length;
+        chartState.port.end = n - 1;
+        chartState.port.start = Math.max(0, n - portDays);
+        renderPortfolioPage(false);
+      }
+    },
+    togglePortRelPct() {
+      UI.portRelPct = !UI.portRelPct;
+      saveUI();
+      if (curTab === "portfolio") renderPortfolioPage(false);
+      if (curTab === "market") renderMarketPage(false);
+    },
+    setLiveCapital(val) {
+      liveCapitalWan = String(val || "").trim();
+      try { localStorage.setItem(S.LS.LIVE_CAP, liveCapitalWan); } catch {}
+      if (!DATA) return;
+      const p = DATA.assets.PORTFOLIO;
+      const s = E.resolveEngineSlice(DATA, "PORTFOLIO", getPref("PORTFOLIO"));
+      const live = buildPortfolioLiveBlock(p, s, p.dates.length - 1);
+      const aEl = document.getElementById("portLiveAllocEl");
+      const rEl = document.getElementById("portLiveRebalEl");
+      if (aEl) aEl.innerHTML = live.allocHtml + live.cashHtml;
+      if (rEl) rEl.innerHTML = live.rebalHtml;
+    },
+    setFactorDays(days) {
+      facSheet.days = days;
+      renderFactorSheetView();
+    },
+    stepFactor(delta) {
+      if (!DATA || facSheet.idx < 0) return;
+      const n = DATA.assets[curAsset].dates.length;
+      const i0 = Math.max(0, n - facSheet.days);
+      facSheet.activeIdx = delta > 9999 ? (n - 1) : Math.max(i0, Math.min(n - 1, facSheet.activeIdx + delta));
+      renderFactorSheetView();
+    },
     togglePref(k, field, keepSheet) {
       const p = getPref(k);
       p[field] = !p[field];
@@ -1756,6 +2029,20 @@
     if (best >= 0) { satSelectedIdx = best; renderSatellitePage(); }
   });
 
+  // Decoupled 60fps crosshair sync: canvas & tooltip redraw immediately, heavy lower panels debounce at 140ms
+  function scheduleSubPanelsSync() {
+    clearTimeout(subSyncTimer);
+    subSyncTimer = setTimeout(() => {
+      if (DATA && curTab === "market") {
+        const a = DATA.assets[curAsset];
+        const s = E.resolveEngineSlice(DATA, curAsset, getPref(curAsset));
+        const idx = getActiveIdx(a);
+        renderActionRadar(a, s, idx);
+        renderFactorsTab(a, s, idx);
+      }
+    }, 140);
+  }
+
   // Attach Eastmoney Gesture Engine to Market, Fullscreen & Portfolio Charts
   G.attachChartGestures({
     el: document.getElementById("chartTouchArea"),
@@ -1766,7 +2053,10 @@
     getMainCanvas: () => document.getElementById("kCanvas"),
     getMainScale: () => mainScale,
     onRender: drawMarketCharts,
-    onCrossChange: () => { renderMarketPage(false); },
+    onCrossChange: () => {
+      drawMarketCharts();
+      scheduleSubPanelsSync();
+    },
     onToolPoint: handleToolPoint,
   });
 

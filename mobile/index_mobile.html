@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#080b11" id="metaThemeColor" />
 <meta name="mobile-web-app-capable" content="yes" />
-<title>量化决策终端 Pro v5.5</title>
+<title>量化决策终端 Pro v5.6</title>
 <link rel="manifest" href="./manifest.json" />
 <link rel="stylesheet" href="./styles/tokens.css" />
 <link rel="stylesheet" href="./styles/app.css" />
@@ -14,7 +14,7 @@
 
 <div id="loadingMask">
   <div class="spinner"></div>
-  <div style="font-size:12.5px;color:var(--sub);font-weight:500;">正在初始化跨市场量化终端 v5.5...</div>
+  <div style="font-size:12.5px;color:var(--sub);font-weight:500;">正在初始化跨市场量化终端 v5.6...</div>
 </div>
 
 <div class="app-shell">
@@ -23,7 +23,7 @@
     <div class="hdr-left">
       <img class="hdr-logo" src="./icons/icon-96.png" alt="Logo" onerror="this.style.display='none'" />
       <div class="hdr-brand-wrap">
-        <div class="hdr-title">量化决策终端 <span class="hdr-ver mono">v5.5</span></div>
+        <div class="hdr-title">量化决策终端 <span class="hdr-ver mono">v5.6</span></div>
         <div class="hdr-sub mono" id="hdrDate">数据加载中...</div>
       </div>
     </div>
@@ -116,9 +116,11 @@
               <button class="tf-btn" data-days="126">6月</button>
               <button class="tf-btn active" data-days="252">1年</button>
               <button class="tf-btn" data-days="756">3年</button>
+              <button class="tf-btn" data-days="2520">10年</button>
               <button class="tf-btn" data-days="99999">全部</button>
             </div>
             <div class="tf-actions">
+              <button class="chip-btn on" id="btnMktRelPct" style="display:none;" onclick="QTApp.togglePortRelPct()">区间%</button>
               <button class="chip-btn mono" id="btnLogScale" onclick="QTApp.toggleOverlay('logScale')">Log</button>
               <button class="chip-btn" id="btnSubCount" onclick="QTApp.toggleSubCount()">双副图</button>
               <button class="chip-btn" onclick="QTApp.openDateJumpSheet()">跳日期</button>
@@ -241,8 +243,13 @@
       <div class="card" style="padding:14px;margin-top:8px;" id="portSummaryCard"></div>
 
       <div class="sec-hdr">
-        <span>组合净值走势 &amp; 水下回撤对比</span>
-        <span class="muted">滑屏 / 双指缩放 / 长按查值</span>
+        <span>组合走势 &amp; 水下回撤对比</span>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <button class="chip-btn" id="btnPortTf1Y" onclick="QTApp.setPortDays(252)">1年</button>
+          <button class="chip-btn on" id="btnPortTf3Y" onclick="QTApp.setPortDays(756)">3年</button>
+          <button class="chip-btn" id="btnPortTfALL" onclick="QTApp.setPortDays(99999)">全部</button>
+          <button class="chip-btn on" id="btnPortRelPct" onclick="QTApp.togglePortRelPct()">区间%</button>
+        </div>
       </div>
       <div class="port-chart-card">
         <div class="chart-hud-strip mono" id="portChartHud"></div>
@@ -291,6 +298,7 @@
         <button class="chip-btn" onclick="QTApp.setFsDays(63)">3月</button>
         <button class="chip-btn" onclick="QTApp.setFsDays(252)">1年</button>
         <button class="chip-btn" onclick="QTApp.setFsDays(756)">3年</button>
+        <button class="chip-btn" onclick="QTApp.setFsDays(2520)">10年</button>
         <button class="chip-btn" onclick="QTApp.setFsDays(99999)">全</button>
         <button class="chip-btn mono" id="fsLogBtn" onclick="QTApp.toggleOverlay('logScale')">Log</button>
         <button class="chip-btn on" onclick="QTApp.closeFullscreen()">退出横屏</button>
