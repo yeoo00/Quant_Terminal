@@ -1820,6 +1820,131 @@ canvas.port-dd-canvas { display: block; width: 100%; height: 92px; }
 .calc-act-pill.buy { background: var(--up-soft); color: var(--up); }
 .calc-act-pill.sell { background: var(--down-soft); color: var(--down); }
 .calc-act-pill.hold { background: var(--surface-2); color: var(--sub); }
+
+/* Foolproof Gold-Bridge Wizard Additions */
+.calc-verdict {
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin-bottom: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.calc-verdict.chill {
+  background: var(--down-soft);
+  border: 1px solid rgba(0, 181, 120, 0.35);
+  color: var(--down);
+}
+.calc-verdict.action {
+  background: var(--gold-soft);
+  border: 1px solid rgba(230, 184, 92, 0.42);
+  color: var(--gold);
+}
+.calc-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+  margin-right: 5px;
+}
+.calc-step-badge.sell { background: var(--down-soft); color: var(--down); }
+.calc-step-badge.buy { background: var(--up-soft); color: var(--up); }
+.calc-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 10px;
+  cursor: pointer;
+}
+.calc-code-copy:active { background: var(--accent-soft); }
+.calc-ov-box {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(230, 184, 92, 0.09);
+  border: 1px solid rgba(230, 184, 92, 0.36);
+  margin-bottom: 9px;
+}
+.calc-ov-opts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-top: 7px;
+}
+.calc-ov-btn {
+  padding: 6px 4px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--sub);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+.calc-ov-btn.active {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+  color: var(--gold);
+  font-weight: 700;
+}
+.calc-hold-toggle {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  margin-bottom: 9px;
+}
+.calc-foot-actions {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+.calc-btn-exec {
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(230, 184, 92, 0.55);
+  background: linear-gradient(135deg, #d4a13e, #b68222);
+  color: #090b0f;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.calc-btn-exec:active { transform: scale(0.985); }
+.calc-btn-copy {
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.home-calc-bar {
+  margin: 8px 12px 2px;
+}
 #loadingMask {
   position: fixed;
   inset: 0;

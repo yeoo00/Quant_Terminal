@@ -54,18 +54,27 @@
   let DRAWINGS = S.loadDrawings();
   let liveCapitalWan = localStorage.getItem(S.LS.LIVE_CAP) || "";
   let dualCalc = Object.assign({
-    mode: "split",     // split (双账户独立零换汇) | global (全局4标的统一资金池)
-    cnCap: 50,         // A股账户总资金 (万元)
-    cnHold: 0,         // 当前已持沪深300 (万元)
-    cnBond: 0,         // 当前已持十年债511260 (万元)
-    usCap: 7,          // 美股账户总资金 (万美元)
-    usHold: 0,         // 当前已持纳指QQQ (万美元)
-    usMode: "ndx",     // ndx (纯纳指) | overseas3 (纳指+黄金+原油)
-    usGold: 0,         // 当前已持黄金GLD (万美元)
-    usOil: 0,          // 当前已持原油USO (万美元)
-    fx: 0,             // USD/CNH 汇率 (0 表示自动取最新汇率)
-    targetCnPct: 50,   // 目标A股账户占比 %
+    mode: "bridge",      // bridge (智能黄金双边桥梁 · 推荐) | split (双账户独立零换汇)
+    cnCap: 70,           // A股账户总权益 (万元)
+    usCap: 4.5,          // 美股账户总权益 (万美元)
+    fx: 0,               // USD/CNH 汇率 (0 表示自动取最新汇率)
+    qdiiChoice: "513100",// 溢出补缺选择: "513100"(补纳指) | "501018"(补原油) | "none"(双高不追)
+    cnHold: 0,           // 现持 510300 (万元)
+    cnGold: 0,           // 现持 518880 (万元)
+    cnBond: 0,           // 现持 511260 (万元)
+    cn513100: 0,         // 现持 513100 (万元)
+    cn501018: 0,         // 现持 501018 (万元)
+    usHold: 0,           // 现持 QQQ (万美元)
+    usOil: 0,            // 现持 DBO/USO (万美元)
+    usGold: 0,           // 现持 GLDM/GLD (万美元)
+    usMode: "ndx",       // 独立模式美股托管: ndx | overseas3
+    targetCnPct: 60,     // 独立模式目标A股占比 %
+    lastExecDate: "",    // 上次点击「我已照单执行」同步的日期
+    holdingsOpen: false, // 持仓微调抽屉展开状态
   }, S.loadJsonLS(S.LS.DUAL_CALC, {}));
+  if (dualCalc.mode === "global") dualCalc.mode = "bridge";
+  let lastBridgeSolution = null;
+  let lastCalcCopyText = "";
 
   function saveUI() { S.saveJsonLS(S.LS.UI, UI); }
   function savePrefs() { S.saveJsonLS(S.LS.PREFS, PREFS); }
@@ -1574,231 +1583,388 @@
     openSheet("策略引擎与风控开关", engHtml + switchesHtml);
   }
 
-  /* ==================== DUAL-ACCOUNT DYNAMIC REBALANCE CALCULATOR (CN + US) ==================== */
+  /* ==================== FOOLPROOF GOLD-BRIDGE DUAL-ACCOUNT CALCULATOR ==================== */
   function getDefaultFx() {
     const m = (DATA && DATA.meta) || {};
     return (m.fx_usdcnh && isFinite(m.fx_usdcnh) && m.fx_usdcnh > 4) ? Number(m.fx_usdcnh) : 7.25;
   }
 
+  function solveGoldBridge() {
+    const fx = (Number(dualCalc.fx) > 3) ? Number(dualCalc.fx) : getDefaultFx();
+    const cnCap = Math.max(0, Number(dualCalc.cnCap) || 0);
+    const usCap = Math.max(0, Number(dualCalc.usCap) || 0);
+    const usCapCny = usCap * fx;
+    const totCny = cnCap + usCapCny;
+
+    const aCN = DATA.assets.CSI300_ETF;
+    const aPort = DATA.assets.PORTFOLIO;
+    const sPort = E.resolveEngineSlice(DATA, "PORTFOLIO", getPref("PORTFOLIO"));
+    const pn = aPort.dates.length;
+    const hList = E.parseHoldings(sPort.holdings ? sPort.holdings[pn - 1] : "", aPort.rotation);
+    const wMap = { CSI300_ETF: 0, NDX: 0, GOLD: 0, OIL: 0 };
+    hList.forEach((h) => { wMap[h.key] = h.wt; });
+
+    const px510300 = aCN.price[aCN.dates.length - 1] || 4.0;
+    const px511260 = (DATA.meta && DATA.meta.etf511260_px) || 135.0;
+    const bondBull = Boolean(aPort.rotation && aPort.rotation.bond_bull && aPort.rotation.bond_bull[pn - 1]);
+    const bondRatio = sPort.bondRatio != null ? sPort.bondRatio : 1.0;
+
+    // Global targets (in 万元 RMB)
+    const d300 = totCny * (wMap.CSI300_ETF / 100);
+    const dNdx = totCny * (wMap.NDX / 100);
+    const dGld = totCny * (wMap.GOLD / 100);
+    const dOil = totCny * (wMap.OIL / 100);
+
+    // 1. A-share 510300 strictly in CN account
+    const tCn300 = Math.min(cnCap, d300);
+    let remCn = Math.max(0, cnCap - tCn300);
+
+    // 2. US account fills NDX + OIL; priority adapts to qdiiChoice so the higher-premium one stays 100% zero-premium in US!
+    const usNeedCny = dNdx + dOil;
+    const hasUsOverflow = usNeedCny > usCapCny + 0.05;
+    const choice = dualCalc.qdiiChoice || "513100";
+    let tUsQqqCny = 0, tUsOilCny = 0;
+    if (choice === "501018") {
+      // User says oil LOF premium is lower -> keep QQQ 100% in US first, let OIL overflow to A-share 501018
+      tUsQqqCny = Math.min(usCapCny, dNdx);
+      tUsOilCny = Math.min(Math.max(0, usCapCny - tUsQqqCny), dOil);
+    } else {
+      // Default: keep OIL 100% in US first (avoids oil LOF premium trap), let NDX overflow to A-share 513100
+      tUsOilCny = Math.min(usCapCny, dOil);
+      tUsQqqCny = Math.min(Math.max(0, usCapCny - tUsOilCny), dNdx);
+    }
+    let remUsCny = Math.max(0, usCapCny - tUsQqqCny - tUsOilCny);
+    const ovNdxCny = Math.max(0, dNdx - tUsQqqCny);
+    const ovOilCny = Math.max(0, dOil - tUsOilCny);
+    const totOvCny = ovNdxCny + ovOilCny;
+
+    // 3. Gold Two-Way Bridge (zero-premium on both sides!) with Anti-Churn Protection
+    const curCnGold = Math.max(0, Number(dualCalc.cnGold) || 0);
+    const curUsGoldCny = Math.max(0, Number(dualCalc.usGold) || 0) * fx;
+    const curTotGold = curCnGold + curUsGoldCny;
+    const goldDiffRatio = totCny > 0 ? Math.abs(dGld - curTotGold) / totCny : 1;
+    let tCnGold = 0, tUsGoldCny = 0, goldRouteNote = "";
+
+    if (dGld <= 0.01) {
+      tCnGold = 0; tUsGoldCny = 0;
+      goldRouteNote = "黄金空仓";
+    } else if (sPort.isBuf && curTotGold > 0.05 && goldDiffRatio < 0.05 && curCnGold <= remCn + 0.05 && curUsGoldCny <= remUsCny + 0.05) {
+      // Anti-churn: keep existing gold in place without cross-side shuffling!
+      tCnGold = Math.min(remCn, curCnGold);
+      tUsGoldCny = Math.min(remUsCny, curUsGoldCny);
+      remCn = Math.max(0, remCn - tCnGold);
+      remUsCny = Math.max(0, remUsCny - tUsGoldCny);
+      goldRouteNote = "防倒手锁定原两侧黄金";
+    } else if (bondBull && bondRatio > 0) {
+      // 511260 is bullish -> put Gold in US free cash first so CN cash keeps earning 511260 10Y bond!
+      tUsGoldCny = Math.min(remUsCny, dGld);
+      remUsCny = Math.max(0, remUsCny - tUsGoldCny);
+      tCnGold = Math.min(remCn, dGld - tUsGoldCny);
+      remCn = Math.max(0, remCn - tCnGold);
+      goldRouteNote = tUsGoldCny > 0.05 ? "优先美股GLDM，留A股吃十年债511260" : "美股已满，A股518880全额承接黄金";
+    } else {
+      // 511260 < MA60 (CN idle only 1.5% vs US SGOV 4%+) -> put Gold in CN 518880 first to free US cash for SGOV!
+      tCnGold = Math.min(remCn, dGld);
+      remCn = Math.max(0, remCn - tCnGold);
+      tUsGoldCny = Math.min(remUsCny, dGld - tCnGold);
+      remUsCny = Math.max(0, remUsCny - tUsGoldCny);
+      goldRouteNote = "国内债退短融，优先A股518880、留美元吃SGOV";
+    }
+
+    // 4. Optional A-share QDII Overflow (only when US is full AND user didn't choose "none")
+    let tCn513100 = 0, tCn501018 = 0;
+    if (choice === "513100" && ovNdxCny > 0.05 && remCn > 0.05) {
+      tCn513100 = Math.min(remCn, ovNdxCny);
+      remCn = Math.max(0, remCn - tCn513100);
+    } else if (choice === "501018") {
+      if (ovOilCny > 0.05 && remCn > 0.05) {
+        tCn501018 = Math.min(remCn, ovOilCny);
+        remCn = Math.max(0, remCn - tCn501018);
+      }
+      if (ovNdxCny > 0.05 && remCn > 0.05) {
+        tCn513100 = Math.min(remCn, ovNdxCny);
+        remCn = Math.max(0, remCn - tCn513100);
+      }
+    }
+
+    // 5. Remaining Idle Cash -> 511260 10Y Bond (if bull) + 511360 in CN; SGOV in US
+    const tCnBond = (bondBull && bondRatio > 0) ? (remCn * bondRatio) : 0;
+    const tCnCash = Math.max(0, remCn - tCnBond);
+    const tUsQqq = tUsQqqCny / fx;
+    const tUsOil = tUsOilCny / fx;
+    const tUsGold = tUsGoldCny / fx;
+    const tUsSgov = Math.max(0, usCap - tUsQqq - tUsOil - tUsGold);
+
+    return {
+      fx, cnCap, usCap, usCapCny, totCny, wMap, px510300, px511260, bondBull, bondRatio,
+      sPort, hasUsOverflow, totOvCny, ovNdxCny, ovOilCny, goldRouteNote,
+      dateStr: aPort.dates[pn - 1] || "",
+      targets: {
+        cn300: tCn300, cnGold: tCnGold, cn513100: tCn513100, cn501018: tCn501018, cnBond: tCnBond, cnCash: tCnCash,
+        usQqq: tUsQqq, usOil: tUsOil, usGold: tUsGold, usSgov: tUsSgov,
+      },
+    };
+  }
+
+  function buildOrderChecklist(items, unitStr, capBase, useBuf, isUsd) {
+    const sells = [], buys = [], holds = [];
+    items.forEach((it) => {
+      const diff = it.tgt - it.cur;
+      const pctDiff = capBase > 0 ? (Math.abs(diff) / capBase) * 100 : 0;
+      const isZeroEdge = (it.tgt <= 0.005 && it.cur > 0.005) || (it.cur <= 0.005 && it.tgt > 0.005);
+      const minAbs = isUsd ? 0.02 : 0.10;
+      let kind = "hold";
+      if (Math.abs(diff) < minAbs) {
+        kind = "hold";
+      } else if (!isZeroEdge && !it.isCash && useBuf && pctDiff < 5) {
+        kind = "hold";
+        it.bufSkipped = true;
+      } else {
+        kind = diff < 0 ? "sell" : "buy";
+      }
+      it.diff = diff;
+      it.kind = kind;
+      if (kind === "sell") sells.push(it);
+      else if (kind === "buy") buys.push(it);
+      else if (it.tgt > 0.005 || it.cur > 0.005) holds.push(it);
+    });
+    const ordered = [...sells, ...buys];
+    const renderRow = (it, stepNum) => {
+      const isBuy = it.kind === "buy";
+      const amtTxt = `${isBuy ? "+" : ""}${it.diff.toFixed(2)}${unitStr}`;
+      const usdExact = isUsd ? ` ($${Math.round(Math.abs(it.diff) * 10000).toLocaleString()})` : "";
+      let lotTxt = "";
+      if (!isUsd && it.px && it.px > 0) {
+        const lots = Math.floor((Math.abs(it.diff) * 10000) / it.px / 100);
+        if (lots > 0) lotTxt = ` · 约 ${lots}手(${lots * 100}股)`;
+      }
+      const codeBtn = it.code
+        ? `<button class="calc-code-copy mono" onclick="QTApp.copyCode('${it.code}')">${it.code} 复制</button>`
+        : "";
+      return `
+        <div class="calc-ticket-row">
+          <div style="display:flex;align-items:flex-start;min-width:0;flex:1;">
+            <span class="calc-step-badge ${isBuy ? "buy" : "sell"}">${stepNum}</span>
+            <div style="min-width:0;">
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                <b style="color:var(--text);">${isBuy ? "买入" : "卖出"} ${it.name}</b>
+                ${codeBtn}
+              </div>
+              <div class="mono muted" style="font-size:10px;margin-top:2px;">
+                目标 ${it.tgt.toFixed(2)}${unitStr} (现 ${it.cur.toFixed(2)})${lotTxt}${usdExact}
+              </div>
+              ${it.hint ? `<div style="font-size:10px;color:var(--sub);margin-top:1px;">${it.hint}</div>` : ""}
+            </div>
+          </div>
+          <span class="calc-act-pill ${isBuy ? "buy" : "sell"} mono">${amtTxt}</span>
+        </div>
+      `;
+    };
+    const activeHtml = ordered.length
+      ? ordered.map((it, idx) => renderRow(it, idx + 1)).join("")
+      : `<div style="padding:6px 0;font-size:11.5px;color:var(--down);font-weight:600;">✓ 本账户无需买卖操作，维持现有持仓即可。</div>`;
+    const holdHtml = holds.length
+      ? `<div class="mono muted" style="font-size:10px;padding-top:6px;margin-top:4px;border-top:1px dashed var(--border);line-height:1.55;">
+          维持不动：${holds.map((h) => `${h.name}(${h.code || ""}) ${h.tgt.toFixed(2)}${unitStr}${h.bufSkipped ? "[<5%缓冲]" : ""}`).join(" · ")}
+        </div>`
+      : "";
+    return { ordered, holds, html: activeHtml + holdHtml };
+  }
+
   function computeDualCalcResultHtml() {
     if (!DATA) return "";
+    if (dualCalc.mode !== "split") {
+      // === MODE 1: FOOLPROOF GOLD-BRIDGE WORKFLOW (Default & Recommended) ===
+      const sol = solveGoldBridge();
+      lastBridgeSolution = sol;
+      const t = sol.targets;
+      const cnPct = sol.totCny > 0 ? (sol.cnCap / sol.totCny) * 100 : 70;
+      const usPct = 100 - cnPct;
+
+      const curCn300 = Math.max(0, Number(dualCalc.cnHold) || 0);
+      const curCnGold = Math.max(0, Number(dualCalc.cnGold) || 0);
+      const curCnBond = Math.max(0, Number(dualCalc.cnBond) || 0);
+      const curCn513 = Math.max(0, Number(dualCalc.cn513100) || 0);
+      const curCn501 = Math.max(0, Number(dualCalc.cn501018) || 0);
+      const curCnCash = Math.max(0, sol.cnCap - curCn300 - curCnGold - curCnBond - curCn513 - curCn501);
+
+      const curUsQqq = Math.max(0, Number(dualCalc.usHold) || 0);
+      const curUsOil = Math.max(0, Number(dualCalc.usOil) || 0);
+      const curUsGold = Math.max(0, Number(dualCalc.usGold) || 0);
+      const curUsSgov = Math.max(0, sol.usCap - curUsQqq - curUsOil - curUsGold);
+
+      const cnItems = [
+        { name: "沪深300 ETF", code: "510300", tgt: t.cn300, cur: curCn300, px: sol.px510300, hint: `全局A股目标 ${sol.wMap.CSI300_ETF}%` },
+        { name: "黄金 ETF", code: "518880", tgt: t.cnGold, cur: curCnGold, px: null, hint: `黄金桥梁 · ${sol.goldRouteNote}` },
+        { name: "纳指 ETF(补缺)", code: "513100", tgt: t.cn513100, cur: curCn513, px: null, hint: "下单前核对实时溢价 <2.5%" },
+        { name: "南方原油(补缺)", code: "501018", tgt: t.cn501018, cur: curCn501, px: null, hint: "下单前核对实时溢价 <2.5%" },
+        { name: "十年国债 ETF", code: "511260", tgt: t.cnBond, cur: curCnBond, px: sol.px511260, hint: sol.bondBull ? "511260 ≥ MA60 闲置吃息" : "511260 < MA60 熔断退短融" },
+        { name: "短融/货基", code: "511360", tgt: t.cnCash, cur: curCnCash, px: null, isCash: true, hint: "闲置活期停泊" },
+      ];
+      const usItems = [
+        { name: "原油 ETF", code: "DBO", tgt: t.usOil, cur: curUsOil, hint: `优先美股零溢价 (全局${sol.wMap.OIL}%) · 亦可用USO` },
+        { name: "纳指100 ETF", code: "QQQ", tgt: t.usQqq, cur: curUsQqq, hint: `零溢价核心 (全局${sol.wMap.NDX}%) · 亦可用QQQM` },
+        { name: "黄金 ETF", code: "GLDM", tgt: t.usGold, cur: curUsGold, hint: `黄金桥梁 · 零溢价 (全局${sol.wMap.GOLD}%)` },
+        { name: "超短美债", code: "SGOV", tgt: t.usSgov, cur: curUsSgov, isCash: true, hint: "闲置美元吃 4%+ 短债利息" },
+      ];
+
+      const cnPlan = buildOrderChecklist(cnItems, "万", Math.max(1, sol.totCny), sol.sPort.isBuf, false);
+      const usPlan = buildOrderChecklist(usItems, "万$", Math.max(1, sol.totCny / sol.fx), sol.sPort.isBuf, true);
+      const totalTrades = cnPlan.ordered.length + usPlan.ordered.length;
+
+      // Build plain-text copy memo
+      const memoLines = [
+        `【量化终端调仓单 · ${sol.dateStr}】`,
+        `策略：${sol.sPort.label.split(" ")[0]} · 黄金双边桥梁 (总资产 ¥${sol.totCny.toFixed(1)}万 | A股${cnPct.toFixed(0)}%:美股${usPct.toFixed(0)}%)`,
+        `--- A股账户 (先卖后买) ---`,
+        ...(cnPlan.ordered.length
+          ? cnPlan.ordered.map((x, i) => `${i + 1}. ${x.kind === "buy" ? "买入" : "卖出"} ${x.name}(${x.code}) ${x.diff > 0 ? "+" : ""}${x.diff.toFixed(2)}万 → 目标${x.tgt.toFixed(2)}万`)
+          : ["本周无需操作"]),
+        `--- 美股账户 (先卖后买) ---`,
+        ...(usPlan.ordered.length
+          ? usPlan.ordered.map((x, i) => `${i + 1}. ${x.kind === "buy" ? "买入" : "卖出"} ${x.name}(${x.code}) ${x.diff > 0 ? "+" : ""}${x.diff.toFixed(2)}万$ ($${Math.round(Math.abs(x.diff) * 10000)}) → 目标${x.tgt.toFixed(2)}万$`)
+          : ["本周无需操作"]),
+      ];
+      lastCalcCopyText = memoLines.join("\n");
+
+      const verdictHtml = totalTrades === 0
+        ? `<div class="calc-verdict chill"><span>🟢 本周无需任何操作（安心躺平）</span><span class="mono">${sol.dateStr}</span></div>`
+        : `<div class="calc-verdict action"><span>📋 本周共需操作 ${totalTrades} 笔（严格先卖后买）</span><span class="mono">${sol.dateStr}</span></div>`;
+
+      const ovBoxHtml = sol.hasUsOverflow
+        ? `<div class="calc-ov-box">
+            <div style="font-size:11px;font-weight:700;color:var(--gold);">⚡ 美股余额已装满，溢出缺口约 ¥${sol.totOvCny.toFixed(1)}万 —— 瞄一眼行情，选溢价更低(&lt;2.5%)的补缺：</div>
+            <div class="calc-ov-opts">
+              <button class="calc-ov-btn ${(dualCalc.qdiiChoice || "513100") === "513100" ? "active" : ""}" onclick="QTApp.setDualQdiiChoice('513100')">用513100补纳指</button>
+              <button class="calc-ov-btn ${dualCalc.qdiiChoice === "501018" ? "active" : ""}" onclick="QTApp.setDualQdiiChoice('501018')">用501018补原油</button>
+              <button class="calc-ov-btn ${dualCalc.qdiiChoice === "none" ? "active" : ""}" onclick="QTApp.setDualQdiiChoice('none')">双高溢价·不追</button>
+            </div>
+          </div>`
+        : `<div style="font-size:11px;color:var(--down);margin-bottom:9px;padding:7px 10px;border-radius:9px;background:var(--down-soft);">✓ 本周美股账户余额足以全额覆盖纳指+原油，<b>全程 0 QDII 溢价</b>！</div>`;
+
+      return `
+        ${verdictHtml}
+        <div class="calc-drift-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+            <b>双账户总资产 · ${sol.sPort.label.split(" ")[0]}</b>
+            <span class="mono warn" style="font-weight:700;">¥${sol.totCny.toFixed(1)}万 / $${(sol.totCny / sol.fx).toFixed(2)}万</span>
+          </div>
+          <div class="calc-drift-bar">
+            <div style="width:${cnPct.toFixed(1)}%;background:var(--up);"></div>
+            <div style="width:${usPct.toFixed(1)}%;background:var(--accent);"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:10px;" class="mono">
+            <span class="up">A股 ${cnPct.toFixed(0)}% (¥${sol.cnCap.toFixed(1)}万)</span>
+            <span class="muted">汇率 ${sol.fx.toFixed(4)}</span>
+            <span class="accent">美股 ${usPct.toFixed(0)}% ($${sol.usCap.toFixed(2)}万)</span>
+          </div>
+        </div>
+        ${ovBoxHtml}
+        <div class="calc-ticket">
+          <div class="calc-box-hdr">
+            <span>🇨🇳 A 股操作清单（按编号先卖后买）</span>
+            <span class="mono muted">${cnPlan.ordered.length} 笔</span>
+          </div>
+          ${cnPlan.html}
+        </div>
+        <div class="calc-ticket">
+          <div class="calc-box-hdr">
+            <span>🇺🇸 美股操作清单（按编号先卖后买）</span>
+            <span class="mono muted">${usPlan.ordered.length} 笔</span>
+          </div>
+          ${usPlan.html}
+        </div>
+        <div class="calc-foot-actions">
+          <button class="calc-btn-exec" onclick="QTApp.confirmDualCalcExecuted()">✅ 我已照单执行（记住持仓）</button>
+          <button class="calc-btn-copy" onclick="QTApp.copyDualCalcMemo()">📋 复制调仓单</button>
+        </div>
+        <div class="mono muted" style="font-size:10px;text-align:center;margin-top:6px;">
+          ${dualCalc.lastExecDate ? `上次已同步持仓：${dualCalc.lastExecDate} · 下周只需核对总资金即可` : "首次使用或调仓完毕后点「我已照单执行」，以后每周免手填持仓"}
+        </div>
+      `;
+    }
+
+    // === MODE 2: SIMPLE INDEPENDENT SPLIT ACCOUNTS (Zero FX, Zero QDII) ===
     const fx = (Number(dualCalc.fx) > 3) ? Number(dualCalc.fx) : getDefaultFx();
-    const cnCap = Math.max(0, Number(dualCalc.cnCap) || 0);      // 万元 RMB
-    const cnHold = Math.max(0, Number(dualCalc.cnHold) || 0);    // 万元 RMB (510300)
-    const cnBond = Math.max(0, Number(dualCalc.cnBond) || 0);    // 万元 RMB (511260)
-    const usCap = Math.max(0, Number(dualCalc.usCap) || 0);      // 万美元 USD
-    const usHold = Math.max(0, Number(dualCalc.usHold) || 0);    // 万美元 USD (QQQ)
-    const usGold = Math.max(0, Number(dualCalc.usGold) || 0);    // 万美元 USD (GLD)
-    const usOil = Math.max(0, Number(dualCalc.usOil) || 0);      // 万美元 USD (USO)
-    const tgtCnPct = Math.max(10, Math.min(90, Number(dualCalc.targetCnPct) || 50));
-
-    const usCapCny = usCap * fx; // 万人民币
-    const totCny = cnCap + usCapCny;
-    const actualCnPct = totCny > 0 ? (cnCap / totCny) * 100 : 50;
-    const actualUsPct = totCny > 0 ? (usCapCny / totCny) * 100 : 50;
-    const drift = actualCnPct - tgtCnPct;
-    const absDrift = Math.abs(drift);
-
-    // Live strategy signals & prices
-    const aCN = DATA.assets.CSI300_ETF;
-    const aUS = DATA.assets.NDX;
-    const aGLD = DATA.assets.GOLD;
-    const aOIL = DATA.assets.OIL;
-    const aPort = DATA.assets.PORTFOLIO;
-
+    const cnCap = Math.max(0, Number(dualCalc.cnCap) || 0);
+    const usCap = Math.max(0, Number(dualCalc.usCap) || 0);
+    const totCny = cnCap + usCap * fx;
+    const cnPct = totCny > 0 ? (cnCap / totCny) * 100 : 60;
+    const aCN = DATA.assets.CSI300_ETF, aUS = DATA.assets.NDX, aGLD = DATA.assets.GOLD, aOIL = DATA.assets.OIL, aPort = DATA.assets.PORTFOLIO;
     const sCN = E.resolveEngineSlice(DATA, "CSI300_ETF", getPref("CSI300_ETF"));
     const sUS = E.resolveEngineSlice(DATA, "NDX", getPref("NDX"));
     const sGLD = E.resolveEngineSlice(DATA, "GOLD", getPref("GOLD"));
     const sOIL = E.resolveEngineSlice(DATA, "OIL", getPref("OIL"));
     const sPort = E.resolveEngineSlice(DATA, "PORTFOLIO", getPref("PORTFOLIO"));
-
     const posCN = Math.round(sCN.pos[aCN.dates.length - 1] || 0);
     const posUS = Math.round(sUS.pos[aUS.dates.length - 1] || 0);
     const posGLD = Math.round(sGLD.pos[aGLD.dates.length - 1] || 0);
     const posOIL = Math.round(sOIL.pos[aOIL.dates.length - 1] || 0);
-
     const px510300 = aCN.price[aCN.dates.length - 1] || 4.0;
     const px511260 = (DATA.meta && DATA.meta.etf511260_px) || 135.0;
-    const pn = aPort.dates.length;
-    const bondBull = Boolean(aPort.rotation && aPort.rotation.bond_bull && aPort.rotation.bond_bull[pn - 1]);
+    const bondBull = Boolean(aPort.rotation && aPort.rotation.bond_bull && aPort.rotation.bond_bull[aPort.dates.length - 1]);
     const bondRatio = sPort.bondRatio != null ? sPort.bondRatio : 1.0;
 
-    // Helper: format buy/sell action pill with <5% buffer hint
-    const fmtTicket = (name, code, tgtAmt, curAmt, unitStr, pxForLots, capBase) => {
-      const diff = tgtAmt - curAmt;
-      const pctDiff = capBase > 0 ? (Math.abs(diff) / capBase) * 100 : 0;
-      const isZeroEdge = (tgtAmt <= 0.001 && curAmt > 0.001) || (curAmt <= 0.001 && tgtAmt > 0.001);
-      let cls = "hold", txt = "维持不动";
-      if (!isZeroEdge && sPort.isBuf && pctDiff > 0 && pctDiff < 5 && Math.abs(diff) > 0.005) {
-        cls = "hold";
-        txt = `差${diff > 0 ? "+" : ""}${diff.toFixed(2)}${unitStr} (<5%忽略)`;
-      } else if (diff > 0.01) {
-        cls = "buy";
-        txt = `买入 +${diff.toFixed(2)}${unitStr}`;
-      } else if (diff < -0.01) {
-        cls = "sell";
-        txt = `卖出 ${diff.toFixed(2)}${unitStr}`;
-      }
-      let lotHint = "";
-      if (pxForLots && pxForLots > 0 && Math.abs(diff) > 0.01 && cls !== "hold") {
-        // unitStr is 万元 -> diff * 10000 RMB / px / 100 shares = 手
-        const lots = Math.floor((Math.abs(diff) * 10000) / pxForLots / 100);
-        if (lots > 0) lotHint = ` · 约 ${lots} 手 (${lots * 100}股)`;
-      }
-      return `
-        <div class="calc-ticket-row">
-          <div style="min-width:0;">
-            <div style="font-weight:700;color:var(--text);">${name} <span class="mono muted" style="font-size:10px;">${code}</span></div>
-            <div class="mono muted" style="font-size:10px;">目标 ${tgtAmt.toFixed(2)}${unitStr} · 现有 ${curAmt.toFixed(2)}${unitStr}${lotHint}</div>
-          </div>
-          <span class="calc-act-pill ${cls} mono">${txt}</span>
-        </div>
-      `;
+    // 2+2 Independent Pockets: CN = 50% 510300 + 50% Gold(518880) + idle 511260; US = 55% QQQ + 45% Oil(DBO) + idle SGOV
+    const tCn300 = cnCap * 0.50 * (posCN / 100);
+    const tCnGold = cnCap * 0.50 * (posGLD / 100);
+    const cnIdle = Math.max(0, cnCap - tCn300 - tCnGold);
+    const tCnBond = (bondBull && bondRatio > 0) ? cnIdle * bondRatio : 0;
+    const tCnCash = Math.max(0, cnIdle - tCnBond);
+    const tUsQqq = usCap * 0.55 * (posUS / 100);
+    const tUsOil = usCap * 0.45 * (posOIL / 100);
+    const tUsSgov = Math.max(0, usCap - tUsQqq - tUsOil);
+
+    const curCn300 = Math.max(0, Number(dualCalc.cnHold) || 0);
+    const curCnGold = Math.max(0, Number(dualCalc.cnGold) || 0);
+    const curCnBond = Math.max(0, Number(dualCalc.cnBond) || 0);
+    const curUsQqq = Math.max(0, Number(dualCalc.usHold) || 0);
+    const curUsOil = Math.max(0, Number(dualCalc.usOil) || 0);
+
+    const cnPlan = buildOrderChecklist([
+      { name: "沪深300 ETF", code: "510300", tgt: tCn300, cur: curCn300, px: px510300, hint: `A股口袋50% × 信号${posCN}%` },
+      { name: "黄金 ETF", code: "518880", tgt: tCnGold, cur: curCnGold, px: null, hint: `黄金口袋50% × 信号${posGLD}%` },
+      { name: "十年国债 ETF", code: "511260", tgt: tCnBond, cur: curCnBond, px: px511260, hint: bondBull ? "≥MA60 闲置承接" : "<MA60 熔断退短融" },
+      { name: "短融/货基", code: "511360", tgt: tCnCash, cur: Math.max(0, cnCap - curCn300 - curCnGold - curCnBond), isCash: true },
+    ], "万", Math.max(1, cnCap), sPort.isBuf, false);
+
+    const usPlan = buildOrderChecklist([
+      { name: "纳指100 ETF", code: "QQQ", tgt: tUsQqq, cur: curUsQqq, hint: `纳指口袋55% × 信号${posUS}%` },
+      { name: "原油 ETF", code: "DBO", tgt: tUsOil, cur: curUsOil, hint: `原油口袋45% × 信号${posOIL}%` },
+      { name: "超短美债", code: "SGOV", tgt: tUsSgov, cur: Math.max(0, usCap - curUsQqq - curUsOil), isCash: true, hint: "闲置美元吃 4%+ 利息" },
+    ], "万$", Math.max(1, usCap), sPort.isBuf, true);
+
+    lastBridgeSolution = {
+      dateStr: aPort.dates[aPort.dates.length - 1] || "",
+      targets: { cn300: tCn300, cnGold: tCnGold, cn513100: 0, cn501018: 0, cnBond: tCnBond, cnCash: tCnCash, usQqq: tUsQqq, usOil: tUsOil, usGold: 0, usSgov: tUsSgov },
     };
-
-    // Drift Diagnosis Card
-    let driftAdvice = "";
-    if (totCny <= 0) {
-      driftAdvice = `<span class="muted">请在上方输入 A 股和美股账户总资金。</span>`;
-    } else if (absDrift <= 10) {
-      driftAdvice = `<span class="down" style="font-weight:600;">双账户配比健康（偏离 ${drift >= 0 ? "+" : ""}${drift.toFixed(1)}% ≤ ±10%）</span>：日常<b>完全无需跨境换汇</b>，各自账户内按下方指令调仓即可。`;
-    } else {
-      const targetCnAmt = totCny * (tgtCnPct / 100);
-      const gapCny = targetCnAmt - cnCap;
-      driftAdvice = gapCny > 0
-        ? `<span class="warn" style="font-weight:700;">美股账户偏重 +${absDrift.toFixed(1)}%</span>：建议后续新增现金优先入金 <b>A 股账户约 ${gapCny.toFixed(1)} 万元</b>，或在半年度再平衡时调拨。`
-        : `<span class="warn" style="font-weight:700;">A 股账户偏重 +${absDrift.toFixed(1)}%</span>：建议后续新增现金优先补 <b>美股账户约 ${(Math.abs(gapCny) / fx).toFixed(2)} 万美元</b>，或在 A 股内加配场内纳指 QDII (513100) 对冲。`;
-    }
-
-    const driftHtml = `
-      <div class="calc-drift-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
-          <b>全局折算总资产</b>
-          <span class="mono warn" style="font-weight:700;">¥${totCny.toFixed(1)}万 / $${(totCny / fx).toFixed(2)}万</span>
-        </div>
-        <div class="calc-drift-bar">
-          <div style="width:${actualCnPct.toFixed(1)}%;background:var(--up);"></div>
-          <div style="width:${actualUsPct.toFixed(1)}%;background:var(--accent);"></div>
-        </div>
-        <div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:6px;" class="mono">
-          <span class="up">A股账户 ${actualCnPct.toFixed(1)}% (目标${tgtCnPct}%)</span>
-          <span class="accent">美股账户 ${actualUsPct.toFixed(1)}% (目标${100 - tgtCnPct}%)</span>
-        </div>
-        <div style="font-size:11px;line-height:1.5;color:var(--text-2);">${driftAdvice}</div>
-      </div>
-    `;
-
-    // Mode 1: Split Independent Accounts (Zero Cross-Border FX!)
-    if (dualCalc.mode === "split") {
-      // A-share account targets
-      const cnRiskTgt = cnCap * (posCN / 100);
-      const cnIdle = Math.max(0, cnCap - cnRiskTgt);
-      const cnBondTgt = (bondRatio > 0 && bondBull) ? cnIdle * bondRatio : 0;
-      const cnCashTgt = Math.max(0, cnIdle - cnBondTgt);
-      const cnCurCash = Math.max(0, cnCap - cnHold - cnBond);
-
-      // US account targets
-      let usTickets = "";
-      if (dualCalc.usMode === "overseas3") {
-        // US account runs NDX + GOLD + OIL (normalized equally or active 1/3 each capped at 50% per asset)
-        const activeList = [
-          { name: "纳指100", code: "QQQ", pos: posUS, cur: usHold },
-          { name: "黄金ETF", code: "GLD", pos: posGLD, cur: usGold },
-          { name: "原油ETF", code: "USO", pos: posOIL, cur: usOil },
-        ];
-        const activeN = activeList.filter((x) => x.pos > 0).length;
-        const capW = activeN > 0 ? Math.min(0.50, 1.0 / activeN) : 0;
-        let totUsRisk = 0;
-        usTickets = activeList.map((x) => {
-          const w = x.pos > 0 ? capW * (x.pos / 100) : 0;
-          const tgt = usCap * w;
-          totUsRisk += tgt;
-          return fmtTicket(`${x.name} (${Math.round(w * 100)}%)`, x.code, tgt, x.cur, "万$", null, usCap);
-        }).join("");
-        const usCashTgt = Math.max(0, usCap - totUsRisk);
-        const usCurCash = Math.max(0, usCap - usHold - usGold - usOil);
-        usTickets += fmtTicket(`超短美债 (${usCap > 0 ? Math.round((usCashTgt / usCap) * 100) : 0}%)`, "SGOV/BIL", usCashTgt, usCurCash, "万$", null, usCap);
-      } else {
-        const usRiskTgt = usCap * (posUS / 100);
-        const usCashTgt = Math.max(0, usCap - usRiskTgt);
-        const usCurCash = Math.max(0, usCap - usHold);
-        usTickets =
-          fmtTicket(`纳指100 ETF (${posUS}%)`, "QQQ", usRiskTgt, usHold, "万$", null, usCap) +
-          fmtTicket(`超短美债/货基 (${100 - posUS}%)`, "SGOV/BIL", usCashTgt, usCurCash, "万$", null, usCap);
-      }
-
-      return `
-        ${driftHtml}
-        <div class="calc-ticket">
-          <div class="calc-box-hdr">
-            <span>🇨🇳 A 股人民币账户调仓单（总 ¥${cnCap.toFixed(1)}万）</span>
-            <span class="micro-tag ${posCN > 0 ? "danger" : "ok"}">A股信号 ${posCN}%</span>
-          </div>
-          ${fmtTicket(`沪深300 ETF (${posCN}%)`, `510300 · 现价${px510300.toFixed(3)}`, cnRiskTgt, cnHold, "万", px510300, cnCap)}
-          ${fmtTicket(`十年国债 ETF (${cnCap > 0 ? Math.round((cnBondTgt / cnCap) * 100) : 0}%)`, `511260 · ${bondBull ? "≥MA60承接" : "<MA60熔断"}`, cnBondTgt, cnBond, "万", px511260, cnCap)}
-          ${fmtTicket(`短融/货币 ETF (${cnCap > 0 ? Math.round((cnCashTgt / cnCap) * 100) : 0}%)`, "511360/511880", cnCashTgt, cnCurCash, "万", null, cnCap)}
-        </div>
-        <div class="calc-ticket">
-          <div class="calc-box-hdr">
-            <span>🇺🇸 美股美元账户调仓单（总 $${usCap.toFixed(2)}万）</span>
-            <span class="micro-tag ${posUS > 0 ? "danger" : "ok"}">纳指信号 ${posUS}%</span>
-          </div>
-          ${usTickets}
-        </div>
-      `;
-    }
-
-    // Mode 2: Global 4-Asset Unified Portfolio Pool mapped across 2 Accounts
-    const hList = E.parseHoldings(sPort.holdings ? sPort.holdings[pn - 1] : "", aPort.rotation);
-    const wMap = { CSI300_ETF: 0, NDX: 0, GOLD: 0, OIL: 0 };
-    hList.forEach((h) => { wMap[h.key] = h.wt; });
-    const totRiskW = Math.round(sPort.pos[pn - 1] || 0);
-    const idleW = Math.max(0, 100 - totRiskW);
-    const bondW = (bondRatio > 0 && bondBull) ? Math.round(idleW * bondRatio) : 0;
-
-    // Global targets in RMB (万) & USD (万$)
-    const gCnTgt = totCny * (wMap.CSI300_ETF / 100);
-    const gUsTgtUsd = (totCny * (wMap.NDX / 100)) / fx;
-    const gGldTgtUsd = (totCny * (wMap.GOLD / 100)) / fx;
-    const gOilTgtUsd = (totCny * (wMap.OIL / 100)) / fx;
-    const usNeedUsd = gUsTgtUsd + gGldTgtUsd + gOilTgtUsd;
-    const usShortfallUsd = Math.max(0, usNeedUsd - usCap);
-    const cnOverflowCny = Math.max(0, gCnTgt - cnCap);
-
-    // Remaining idle inside each account
-    const cnIdleRem = Math.max(0, cnCap - Math.min(cnCap, gCnTgt));
-    const cnBondTgtG = Math.min(cnIdleRem, (bondRatio > 0 && bondBull) ? (totCny * (bondW / 100)) : 0);
-    const cnCashTgtG = Math.max(0, cnIdleRem - cnBondTgtG);
-    const usCashTgtG = Math.max(0, usCap - Math.min(usCap, usNeedUsd));
-
-    const gapWarn = (usShortfallUsd > 0.05 || cnOverflowCny > 0.5)
-      ? `<div class="guide-stop-box" style="margin-bottom:8px;font-size:11px;">
-          <b>跨账户现金边界提示：</b>
-          ${usShortfallUsd > 0.05 ? `海外目标共需 <b>$${usNeedUsd.toFixed(2)}万</b>，超出美股账户余额 <b>$${usShortfallUsd.toFixed(2)}万</b>（约 ¥${(usShortfallUsd * fx).toFixed(1)}万）—— <b>无需换汇</b>，可直接在 A 股账户买入场内 QDII（<b>513100 纳指ETF / 518880 黄金ETF</b>）补齐缺口！` : ""}
-          ${cnOverflowCny > 0.5 ? ` A股目标 ¥${gCnTgt.toFixed(1)}万 超出 A股账户余额 ¥${cnOverflowCny.toFixed(1)}万，可按上限满仓执行或美股补买 ASHR。` : ""}
-        </div>`
-      : `<div style="font-size:11px;color:var(--down);margin-bottom:8px;padding:6px 9px;border-radius:8px;background:var(--down-soft);">✓ 两账户各自余额均足以覆盖当前「${sPort.label.split(" ")[0]}」全局目标，无需换汇或跨市场调拨。</div>`;
+    lastCalcCopyText = `【2+2独立口袋调仓单】总资产¥${totCny.toFixed(1)}万\nA股: ` +
+      (cnPlan.ordered.map((x) => `${x.kind === "buy" ? "买" : "卖"}${x.code} ${x.diff.toFixed(2)}万`).join("，") || "不动") +
+      `\n美股: ` + (usPlan.ordered.map((x) => `${x.kind === "buy" ? "买" : "卖"}${x.code} ${x.diff.toFixed(2)}万$`).join("，") || "不动");
 
     return `
-      ${driftHtml}
-      ${gapWarn}
-      <div class="calc-ticket">
-        <div class="calc-box-hdr">
-          <span>🇨🇳 A 股账户分配（${sPort.label.split(" ")[0]} 全局映射）</span>
-          <span class="mono muted">总权重 A股${wMap.CSI300_ETF}%</span>
+      <div class="calc-drift-card">
+        <div style="display:flex;justify-content:space-between;font-size:11px;">
+          <b>2+2 独立口袋（零溢价 · 极低回撤 -8%）</b>
+          <span class="mono warn">¥${totCny.toFixed(1)}万</span>
         </div>
-        ${fmtTicket(`沪深300 ETF (全局${wMap.CSI300_ETF}%)`, `510300 · 现价${px510300.toFixed(3)}`, Math.min(cnCap, gCnTgt), cnHold, "万", px510300, Math.max(1, cnCap))}
-        ${fmtTicket(`十年国债 ETF (闲置优先承接)`, `511260 · ${bondBull ? "≥MA60" : "<MA60"}`, cnBondTgtG, cnBond, "万", px511260, Math.max(1, cnCap))}
-        ${fmtTicket(`短融/货基`, "511360", cnCashTgtG, Math.max(0, cnCap - cnHold - cnBond), "万", null, Math.max(1, cnCap))}
+        <div class="calc-drift-bar">
+          <div style="width:${cnPct.toFixed(1)}%;background:var(--up);"></div>
+          <div style="width:${(100 - cnPct).toFixed(1)}%;background:var(--accent);"></div>
+        </div>
+        <div style="font-size:10.5px;color:var(--sub);">A股 ${cnPct.toFixed(0)}% (推荐60~65%) · 美股 ${(100 - cnPct).toFixed(0)}% (推荐35~40%) · 4口袋互不干扰</div>
       </div>
       <div class="calc-ticket">
-        <div class="calc-box-hdr">
-          <span>🇺🇸 美股账户分配（纳指${wMap.NDX}% · 黄金${wMap.GOLD}% · 原油${wMap.OIL}%）</span>
-        </div>
-        ${fmtTicket(`纳指100 ETF (全局${wMap.NDX}%)`, "QQQ", gUsTgtUsd, usHold, "万$", null, Math.max(1, usCap))}
-        ${fmtTicket(`黄金 ETF (全局${wMap.GOLD}%)`, "GLD", gGldTgtUsd, usGold, "万$", null, Math.max(1, usCap))}
-        ${fmtTicket(`原油 ETF (全局${wMap.OIL}%)`, "USO", gOilTgtUsd, usOil, "万$", null, Math.max(1, usCap))}
-        ${fmtTicket(`超短美债`, "SGOV/BIL", usCashTgtG, Math.max(0, usCap - usHold - usGold - usOil), "万$", null, Math.max(1, usCap))}
+        <div class="calc-box-hdr"><span>🇨🇳 A 股账户 (50%沪深300 + 50%黄金518880)</span></div>
+        ${cnPlan.html}
+      </div>
+      <div class="calc-ticket">
+        <div class="calc-box-hdr"><span>🇺🇸 美股账户 (55%纳指QQQ + 45%原油DBO)</span></div>
+        ${usPlan.html}
+      </div>
+      <div class="calc-foot-actions">
+        <button class="calc-btn-exec" onclick="QTApp.confirmDualCalcExecuted()">✅ 我已照单执行（记住持仓）</button>
+        <button class="calc-btn-copy" onclick="QTApp.copyDualCalcMemo()">📋 复制调仓单</button>
       </div>
     `;
   }
@@ -1806,44 +1972,46 @@
   function openRebalanceCalcSheet() {
     if (!DATA) return;
     const fxVal = (Number(dualCalc.fx) > 3) ? Number(dualCalc.fx) : getDefaultFx();
-    const isSplit = dualCalc.mode === "split";
-    const showUs3 = (!isSplit) || dualCalc.usMode === "overseas3";
+    const isBridge = dualCalc.mode !== "split";
+    const holdOpen = Boolean(dualCalc.holdingsOpen);
     const html = `
       <div class="calc-mode-tabs">
-        <button class="calc-mode-btn ${isSplit ? "active" : ""}" onclick="QTApp.setDualCalcMode('split')">双账户独立（零换汇）</button>
-        <button class="calc-mode-btn ${!isSplit ? "active" : ""}" onclick="QTApp.setDualCalcMode('global')">全局 4 标的资金池</button>
+        <button class="calc-mode-btn ${isBridge ? "active" : ""}" onclick="QTApp.setDualCalcMode('bridge')">🧠 黄金桥梁 (7:3 满血)</button>
+        <button class="calc-mode-btn ${!isBridge ? "active" : ""}" onclick="QTApp.setDualCalcMode('split')">🛡️ 2+2 独立口袋 (极稳)</button>
       </div>
       <div class="calc-box">
         <div class="calc-box-hdr">
-          <span>🇨🇳 A 股人民币账户（万元）</span>
+          <span>Step 1 · 核对两账户当前总权益（含现金与债券）</span>
           <span class="mono muted" style="font-size:10px;">仅存本机</span>
         </div>
         <div class="calc-grid-2">
-          <div class="calc-field"><label>A股账户总资金 (万)</label><input type="number" inputmode="decimal" step="1" value="${dualCalc.cnCap}" oninput="QTApp.setDualCalcField('cnCap',this.value)" /></div>
-          <div class="calc-field"><label>现持 510300 (万)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.cnHold}" oninput="QTApp.setDualCalcField('cnHold',this.value)" /></div>
-          <div class="calc-field"><label>现持十年债 511260 (万)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.cnBond}" oninput="QTApp.setDualCalcField('cnBond',this.value)" /></div>
-          <div class="calc-field"><label>参考汇率 USD/CNH</label><input type="number" inputmode="decimal" step="0.01" value="${fxVal.toFixed(4)}" oninput="QTApp.setDualCalcField('fx',this.value)" /></div>
+          <div class="calc-field"><label>🇨🇳 A股总权益 (万元)</label><input type="number" inputmode="decimal" step="1" value="${dualCalc.cnCap}" oninput="QTApp.setDualCalcField('cnCap',this.value)" /></div>
+          <div class="calc-field"><label>🇺🇸 美股总权益 (万美元)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.usCap}" oninput="QTApp.setDualCalcField('usCap',this.value)" /></div>
         </div>
       </div>
-      <div class="calc-box">
-        <div class="calc-box-hdr">
-          <span>🇺🇸 美股美元账户（万美元）</span>
-          ${isSplit ? `<button class="chip-btn ${dualCalc.usMode === "overseas3" ? "gold" : ""}" onclick="QTApp.toggleDualUsScope()">${dualCalc.usMode === "overseas3" ? "托管: 纳+金+油" : "托管: 仅纳指"}</button>` : `<span class="mono muted" style="font-size:10px;">自动含金/油</span>`}
-        </div>
+      <button class="calc-hold-toggle" onclick="QTApp.toggleDualHoldings()">
+        <span>✏️ 手动核对/修改当前持仓（${dualCalc.lastExecDate ? "已同步至 " + dualCalc.lastExecDate : "首次可填或直接按空仓算"}）</span>
+        <span>${holdOpen ? "收起 ▴" : "展开 ▾"}</span>
+      </button>
+      ${holdOpen ? `
+      <div class="calc-box" style="margin-top:-4px;">
         <div class="calc-grid-2">
-          <div class="calc-field"><label>美股账户总资金 (万$)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.usCap}" oninput="QTApp.setDualCalcField('usCap',this.value)" /></div>
-          <div class="calc-field"><label>现持 QQQ 纳指 (万$)</label><input type="number" inputmode="decimal" step="0.2" value="${dualCalc.usHold}" oninput="QTApp.setDualCalcField('usHold',this.value)" /></div>
-          ${showUs3 ? `
-          <div class="calc-field"><label>现持 GLD 黄金 (万$)</label><input type="number" inputmode="decimal" step="0.2" value="${dualCalc.usGold}" oninput="QTApp.setDualCalcField('usGold',this.value)" /></div>
-          <div class="calc-field"><label>现持 USO 原油 (万$)</label><input type="number" inputmode="decimal" step="0.2" value="${dualCalc.usOil}" oninput="QTApp.setDualCalcField('usOil',this.value)" /></div>
-          ` : `
-          <div class="calc-field"><label>目标 A 股账户占比 (%)</label><input type="number" inputmode="decimal" step="5" value="${dualCalc.targetCnPct}" oninput="QTApp.setDualCalcField('targetCnPct',this.value)" /></div>
-          `}
+          <div class="calc-field"><label>A股现持 510300 (万)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.cnHold}" oninput="QTApp.setDualCalcField('cnHold',this.value)" /></div>
+          <div class="calc-field"><label>A股现持 黄金518880 (万)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.cnGold}" oninput="QTApp.setDualCalcField('cnGold',this.value)" /></div>
+          <div class="calc-field"><label>A股现持 十年债511260 (万)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.cnBond}" oninput="QTApp.setDualCalcField('cnBond',this.value)" /></div>
+          <div class="calc-field"><label>参考汇率 USD/CNH</label><input type="number" inputmode="decimal" step="0.01" value="${fxVal.toFixed(4)}" oninput="QTApp.setDualCalcField('fx',this.value)" /></div>
+          ${isBridge ? `
+          <div class="calc-field"><label>A股现持 纳指513100 (万)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.cn513100}" oninput="QTApp.setDualCalcField('cn513100',this.value)" /></div>
+          <div class="calc-field"><label>A股现持 原油501018 (万)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.cn501018}" oninput="QTApp.setDualCalcField('cn501018',this.value)" /></div>
+          ` : ""}
+          <div class="calc-field"><label>美股现持 QQQ (万$)</label><input type="number" inputmode="decimal" step="0.2" value="${dualCalc.usHold}" oninput="QTApp.setDualCalcField('usHold',this.value)" /></div>
+          <div class="calc-field"><label>美股现持 DBO原油 (万$)</label><input type="number" inputmode="decimal" step="0.2" value="${dualCalc.usOil}" oninput="QTApp.setDualCalcField('usOil',this.value)" /></div>
+          ${isBridge ? `<div class="calc-field"><label>美股现持 GLDM黄金 (万$)</label><input type="number" inputmode="decimal" step="0.2" value="${dualCalc.usGold}" oninput="QTApp.setDualCalcField('usGold',this.value)" /></div>` : ""}
         </div>
-      </div>
+      </div>` : ""}
       <div id="dualCalcResult">${computeDualCalcResultHtml()}</div>
     `;
-    openSheet("双账户动态调仓计算器", html);
+    openSheet("傻瓜式双账户调仓计算器", html);
   }
 
   /* ==================== INTERACTIVE MACRO FACTOR DETAIL SHEET (Touch-Scrubbable!) ==================== */
@@ -2031,7 +2199,7 @@
         </div>
       </div>
       <div style="padding:10px;border-radius:10px;background:var(--surface-2);font-size:11.5px;line-height:1.65;margin-bottom:12px;">
-        <div><b>版本：</b>量化决策终端 Pro v5.7（十年国债511260 · 双账户计算器 · 黑金版）</div>
+        <div><b>版本：</b>量化决策终端 Pro v5.8（黄金双边桥梁傻瓜计算器 · 十年国债511260 · 黑金版）</div>
         <div><b>行情截止：</b>A股 ${m.domestic_last || "-"} ｜ 海外 ${m.overseas_last || "-"}</div>
         <div><b>数据范围：</b>${DATA.assets.CSI300_ETF.dates[0]} ~ ${DATA.assets.CSI300_ETF.dates[DATA.assets.CSI300_ETF.dates.length - 1]} (${DATA.assets.CSI300_ETF.dates.length}交易日)</div>
         <div><b>数据来源：</b>${meta ? `${meta.source} (${meta.syncedAt.slice(0, 16).replace("T", " ")})` : `内置离线包 (${CFG.buildTime || "本地"})`}</div>
@@ -2347,10 +2515,16 @@
       saveDualCalc();
       openRebalanceCalcSheet();
     },
-    toggleDualUsScope() {
-      dualCalc.usMode = dualCalc.usMode === "overseas3" ? "ndx" : "overseas3";
+    toggleDualHoldings() {
+      dualCalc.holdingsOpen = !dualCalc.holdingsOpen;
       saveDualCalc();
       openRebalanceCalcSheet();
+    },
+    setDualQdiiChoice(c) {
+      dualCalc.qdiiChoice = c;
+      saveDualCalc();
+      const box = document.getElementById("dualCalcResult");
+      if (box) box.innerHTML = computeDualCalcResultHtml();
     },
     setDualCalcField(k, v) {
       const num = parseFloat(v);
@@ -2358,6 +2532,43 @@
       saveDualCalc();
       const box = document.getElementById("dualCalcResult");
       if (box) box.innerHTML = computeDualCalcResultHtml();
+    },
+    confirmDualCalcExecuted() {
+      if (!lastBridgeSolution || !lastBridgeSolution.targets) return;
+      const t = lastBridgeSolution.targets;
+      dualCalc.cnHold = Number(t.cn300.toFixed(2));
+      dualCalc.cnGold = Number(t.cnGold.toFixed(2));
+      dualCalc.cnBond = Number(t.cnBond.toFixed(2));
+      dualCalc.cn513100 = Number(t.cn513100.toFixed(2));
+      dualCalc.cn501018 = Number(t.cn501018.toFixed(2));
+      dualCalc.usHold = Number(t.usQqq.toFixed(2));
+      dualCalc.usOil = Number(t.usOil.toFixed(2));
+      dualCalc.usGold = Number(t.usGold.toFixed(2));
+      dualCalc.lastExecDate = lastBridgeSolution.dateStr || new Date().toISOString().slice(0, 10);
+      dualCalc.holdingsOpen = false;
+      saveDualCalc();
+      G.haptic(14);
+      openRebalanceCalcSheet();
+      showToast("已将当前目标同步为最新持仓！下周无需再手填");
+    },
+    copyCode(code) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(code).catch(() => {});
+        }
+      } catch {}
+      G.haptic(8);
+      showToast("已复制代码：" + code);
+    },
+    copyDualCalcMemo() {
+      if (!lastCalcCopyText) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(lastCalcCopyText).catch(() => {});
+        }
+      } catch {}
+      G.haptic(10);
+      showToast("已复制本周傻瓜调仓单到剪贴板");
     },
     setFactorDays(days) {
       facSheet.days = days;

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#07090e" id="metaThemeColor" />
 <meta name="mobile-web-app-capable" content="yes" />
-<title>量化决策终端 Pro v5.7</title>
+<title>量化决策终端 Pro v5.8</title>
 <link rel="manifest" href="./manifest.json" />
 <link rel="stylesheet" href="./styles/tokens.css" />
 <link rel="stylesheet" href="./styles/app.css" />
@@ -14,7 +14,7 @@
 
 <div id="loadingMask">
   <div class="spinner"></div>
-  <div style="font-size:12.5px;color:var(--sub);font-weight:500;">正在初始化跨市场量化终端 v5.7...</div>
+  <div style="font-size:12.5px;color:var(--sub);font-weight:500;">正在初始化跨市场量化终端 v5.8...</div>
 </div>
 
 <div class="app-shell">
@@ -23,7 +23,7 @@
     <div class="hdr-left">
       <img class="hdr-logo" src="./icons/icon-96.png" alt="Logo" onerror="this.style.display='none'" />
       <div class="hdr-brand-wrap">
-        <div class="hdr-title">量化决策终端 <span class="hdr-ver mono">v5.7</span></div>
+        <div class="hdr-title">量化决策终端 <span class="hdr-ver mono">v5.8</span></div>
         <div class="hdr-sub mono" id="hdrDate">数据加载中...</div>
       </div>
     </div>
@@ -82,6 +82,12 @@
     <section class="page active" id="page-home">
       <div id="homeAlertSlot"></div>
       <div class="hero-card" id="homePortfolioHero" onclick="QTApp.switchTab('portfolio')"></div>
+      <div class="home-calc-bar">
+        <button class="calc-entry-btn" style="margin-top:0;" onclick="QTApp.openRebalanceCalcSheet()">
+          <span>🧮 傻瓜式调仓计算器（黄金双边桥梁）</span>
+          <span style="font-size:10.5px;opacity:0.85;">先卖后买 · 一键记持仓 ›</span>
+        </button>
+      </div>
 
       <div class="sec-hdr">
         <span>核心宏观标的</span>

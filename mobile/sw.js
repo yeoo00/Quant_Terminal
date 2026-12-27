@@ -1,4 +1,4 @@
-const CACHE_NAME = "quant-terminal-v57-grok-v2";
+const CACHE_NAME = "quant-terminal-v58-bridge";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
