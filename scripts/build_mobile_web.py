@@ -103,7 +103,7 @@ def build_web(
     }
     (out_dir / "data" / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print("[2/3] Building Quant Terminal Pro v5.5 modular mobile UI (mobile/)...")
+    print("[2/3] Building Quant Terminal Pro v5.7 modular mobile UI (mobile/)...")
     mobile_dir = ROOT / "mobile"
     html = (mobile_dir / "index_mobile.html").read_text(encoding="utf-8")
     cfg_obj = {

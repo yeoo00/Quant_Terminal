@@ -55,15 +55,24 @@
     return (v >= 0 ? "+" : "") + v.toFixed(dec) + suffix;
   }
 
+  const PORT_IDLE_ORDER = ["bond100", "bond50", "short", "cash0"];
+  const PORT_IDLE_META = {
+    bond100: { short: "100%十年债", btn: "闲置:100%十年债", tag: "100%十年债(≥MA60)", ratio: 1.0, shortApr: 1.5, desc: "511260 ≥ MA60 闲置全配十年国债，跌破退回 1.5% 短债" },
+    bond50:  { short: "50%十年债",  btn: "闲置:50%十年债",  tag: "50%十年债+50%短债", ratio: 0.5, shortApr: 1.5, desc: "511260 ≥ MA60 闲置一半配十年债 + 一半停泊短债" },
+    short:   { short: "1.5%短债",   btn: "闲置:1.5%短债",   tag: "+1.5%短债",         ratio: 0.0, shortApr: 1.5, desc: "闲置资金 100% 停泊 511360/SGOV 短债（按 1.5% 计息）" },
+    cash0:   { short: "0%现金",     btn: "闲置:0%现金",     tag: "0%现金对照",        ratio: 0.0, shortApr: 0.0, desc: "纯风险资产收益，闲置现金按 0% 计息" },
+  };
+
   function defaultPref(assetKey) {
-    // 19-year optimal desktop defaults: 渐进建仓 ON + 防接飞刀 ON; Portfolio default = rank756 (动态活跃风险平价 50%上限)
+    // 19-year optimal desktop defaults: 渐进建仓 ON + 防接飞刀 ON; Portfolio default = rank756 + 100%十年国债 + <5%缓冲带
     return {
       engine: assetKey === "PORTFOLIO" ? "rank756" : "smart",
       staged: true,
       ma20: true,
       dz: false,
       volMode: false,
-      cash3: false,
+      idleMode: "bond100",
+      portBuf: true,
     };
   }
 
@@ -79,18 +88,60 @@
     if (p.staged && (e["pos" + suf + "_st"])) suf += "_st";
     if (p.dz && e["pos" + suf + "_dz"]) suf += "_dz";
 
+    const isPort = Boolean(a.is_portfolio);
+    if (isPort) {
+      const isBH = engKey === "binary";
+      const useBuf = !isBH && Boolean(p.portBuf) && Array.isArray(e["pos_buf" + suf]);
+      const bufTag = useBuf ? "_buf" : "";
+      const imKey = isBH ? "cash0" : (PORT_IDLE_META[p.idleMode] ? p.idleMode : "bond100");
+      const imMap = { cash0: "", short: "_vt", bond50: "_b50", bond100: "_b100" };
+      const imSuf = imMap[imKey] || "";
+      const pos = e["pos" + bufTag + suf] || e["pos" + suf] || e.pos || a.pos || [];
+      const holdings = e["holdings" + bufTag + suf] || e["holdings" + suf] || e.holdings || null;
+      const nav = e["nav" + imSuf + bufTag + suf] || e["nav" + imSuf + suf] || e["nav" + suf] || e.nav || null;
+      const bt = e["backtest" + imSuf + bufTag + suf] || e["backtest" + imSuf + suf] || e["backtest" + suf] || e.backtest || a.backtest;
+      const imMeta = PORT_IDLE_META[imKey] || PORT_IDLE_META.cash0;
+      const score = e.score || a.score || [];
+      const mainPrice = nav || a.price;
+      return {
+        engKey,
+        label: e.label || engKey,
+        enter: e.enter != null ? e.enter : 55,
+        exit: e.exit != null ? e.exit : 45,
+        isStaged: suf.includes("_st"),
+        isMa20: suf.includes("_ma20"),
+        isDz: suf.includes("_dz"),
+        isVt: imKey !== "cash0",
+        idleMode: imKey,
+        idleMeta: imMeta,
+        bondRatio: isBH ? 0.0 : imMeta.ratio,
+        isBuf: useBuf,
+        hasDz: Boolean(e["pos_st_dz"] || e["pos_dz"] || e["pos_ma20_st_dz"]),
+        score,
+        pos,
+        posRaw: pos,
+        posVt: pos,
+        posOther: pos,
+        stopPx: null,
+        stopState: null,
+        nav,
+        holdings,
+        bt,
+        mainPrice,
+        pref: p,
+        cacheKey: `${assetKey}|${engKey}|${suf}|${imKey}|${useBuf ? 1 : 0}`,
+      };
+    }
+
     const rawPos = e["pos" + suf] || e.pos || a.pos || [];
     const rawPosVt = e["pos_vt" + suf] || e.pos_vt || a.pos_vt || rawPos;
-    const isPort = Boolean(a.is_portfolio);
-    const useVt = isPort ? Boolean(p.cash3) : Boolean(p.volMode && rawPosVt && rawPosVt.length);
+    const useVt = Boolean(p.volMode && rawPosVt && rawPosVt.length);
 
-    const pos = (!isPort && useVt) ? rawPosVt : rawPos;
-    const posOther = (!isPort && useVt) ? rawPos : rawPosVt;
+    const pos = useVt ? rawPosVt : rawPos;
+    const posOther = useVt ? rawPos : rawPosVt;
     const stopPx = e["stop_px" + suf] || e.stop_px || null;
     const stopState = e["stop_state" + suf] || e.stop_state || null;
-    const nav0 = e["nav" + suf] || e.nav || null;
-    const navVt = e["nav_vt" + suf] || e.nav_vt || nav0;
-    const nav = (isPort && p.cash3 && navVt) ? navVt : nav0;
+    const nav = e["nav" + suf] || e.nav || null;
     const holdings = e["holdings" + suf] || e.holdings || null;
     const bt = (useVt && (e["backtest_vt" + suf] || e.backtest_vt))
       ? (e["backtest_vt" + suf] || e.backtest_vt)
@@ -107,6 +158,10 @@
       isMa20: suf.includes("_ma20"),
       isDz: suf.includes("_dz"),
       isVt: useVt,
+      idleMode: "cash0",
+      idleMeta: PORT_IDLE_META.cash0,
+      bondRatio: 0.0,
+      isBuf: false,
       hasDz: Boolean(e["pos_st_dz"] || e["pos_dz"] || e["pos_ma20_st_dz"]),
       score,
       pos,
@@ -491,6 +546,8 @@
     ALL_KEYS,
     SHORT_LABEL,
     POS_BANDS,
+    PORT_IDLE_ORDER,
+    PORT_IDLE_META,
     posBandId,
     posFineLabel,
     fmtPrice,

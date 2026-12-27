@@ -157,6 +157,7 @@ def update_domestic(csv_path: Path) -> Dict[str, object]:
         yr_now = today_d.year
         prev_last_dt = None
         cn10y_need_warmup = True
+        etf511260_need_full = True
         if csv_path.exists():
             try:
                 old_chk = pd.read_csv(csv_path, index_col=0, parse_dates=True)
@@ -164,6 +165,8 @@ def update_domestic(csv_path: Path) -> Dict[str, object]:
                     prev_last_dt = old_chk["HS300_CLOSE"].dropna().index.max().date()
                 if "CN10Y" in old_chk.columns and old_chk["CN10Y"].notna().any():
                     cn10y_need_warmup = old_chk["CN10Y"].dropna().index.min().date() > dt.date(2014, 1, 1)
+                if "ETF511260_CLOSE" in old_chk.columns and old_chk["ETF511260_CLOSE"].notna().sum() > 1500:
+                    etf511260_need_full = False
             except Exception:
                 prev_last_dt = None
         if prev_last_dt is not None:
@@ -387,12 +390,13 @@ def update_domestic(csv_path: Path) -> Dict[str, object]:
             return False, [_to_series(if_df, "日期", "收盘价", "IF_MAIN_CLOSE")], f"[OK] IF主力连续: {len(if_df)} 行"
 
         jobs = []
-        for sym_tx, c_close, c_amt, label in [
-            ("sh000300", "HS300_CLOSE", "HS300_AMT", "沪深300"),
-            ("sh000852", "ZZ1000_CLOSE", "ZZ1000_AMT", "中证1000"),
-            ("sh510300", "ETF510300_CLOSE", "ETF510300_AMT", "沪深300ETF"),
+        for sym_tx, c_close, c_amt, label, s_ovr in [
+            ("sh000300", "HS300_CLOSE", "HS300_AMT", "沪深300", full_start_str),
+            ("sh000852", "ZZ1000_CLOSE", "ZZ1000_AMT", "中证1000", full_start_str),
+            ("sh510300", "ETF510300_CLOSE", "ETF510300_AMT", "沪深300ETF", full_start_str),
+            ("sh511260", "ETF511260_CLOSE", "ETF511260_AMT", "十年国债ETF", "20170801" if etf511260_need_full else full_start_str),
         ]:
-            jobs.append((label, _fetch_tx_pair, (sym_tx, c_close, c_amt, label, full_start_str, False)))
+            jobs.append((label, _fetch_tx_pair, (sym_tx, c_close, c_amt, label, s_ovr, False)))
         jobs.extend([
             ("中国10Y国债", _fetch_cn10y, ()),
             ("中国M1同比", _fetch_cn_m1, ()),
@@ -842,8 +846,8 @@ def audit_overseas_df(df: pd.DataFrame) -> List[str]:
 def audit_domestic_df(df: pd.DataFrame) -> List[str]:
     """国内底表增量更新后的自动化数据质量门禁。"""
     warns: List[str] = []
-    # 1. 核心权益指数/ETF 单日跳变检测（防换码/除权拼接异常；兼容2015东财前复权最大12.8%）
-    for col, thresh in [("HS300_CLOSE", 0.15), ("ETF510300_CLOSE", 0.15)]:
+    # 1. 核心权益指数/ETF & 十年国债ETF 单日跳变检测（防换码/除权拼接异常；兼容2015东财前复权最大12.8%）
+    for col, thresh in [("HS300_CLOSE", 0.15), ("ETF510300_CLOSE", 0.15), ("ETF511260_CLOSE", 0.035)]:
         if col not in df.columns or not df[col].notna().any():
             warns.append(f"[AUDIT WARN] 缺失核心行情列 {col}")
             continue
@@ -885,14 +889,14 @@ def audit_domestic_df(df: pd.DataFrame) -> List[str]:
             if lag_m1 > 45:
                 warns.append(f"[AUDIT WARN] CN_M1_YOY 停更滞后 {lag_m1} 天（最新 {sm1.index.max().strftime('%Y-%m-%d')}）")
 
-    # 4. 期指与成交额新鲜度检测
+    # 4. 期指、成交额与十年国债ETF新鲜度检测
     if ref_dt is not None:
-        for col in ["IF_MAIN_CLOSE", "HS300_AMT"]:
+        for col in ["IF_MAIN_CLOSE", "HS300_AMT", "ETF511260_CLOSE"]:
             if col in df.columns and df[col].notna().any():
                 lag = (ref_dt - df[col].dropna().index.max()).days
                 if lag > 7:
                     warns.append(f"[AUDIT WARN] {col} 滞后 {lag} 天（最新 {df[col].dropna().index.max().strftime('%Y-%m-%d')}）")
 
     if not warns:
-        warns.append("[AUDIT OK] 国内核心行情、CN10Y 与 CN_M1_YOY(+45d) 均通过完整性与跳变校验")
+        warns.append("[AUDIT OK] 国内核心行情、ETF511260、CN10Y 与 CN_M1_YOY(+45d) 均通过完整性与跳变校验")
     return warns

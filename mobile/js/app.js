@@ -53,9 +53,23 @@
   let PREFS = S.loadJsonLS(S.LS.PREFS, {});
   let DRAWINGS = S.loadDrawings();
   let liveCapitalWan = localStorage.getItem(S.LS.LIVE_CAP) || "";
+  let dualCalc = Object.assign({
+    mode: "split",     // split (双账户独立零换汇) | global (全局4标的统一资金池)
+    cnCap: 50,         // A股账户总资金 (万元)
+    cnHold: 0,         // 当前已持沪深300 (万元)
+    cnBond: 0,         // 当前已持十年债511260 (万元)
+    usCap: 7,          // 美股账户总资金 (万美元)
+    usHold: 0,         // 当前已持纳指QQQ (万美元)
+    usMode: "ndx",     // ndx (纯纳指) | overseas3 (纳指+黄金+原油)
+    usGold: 0,         // 当前已持黄金GLD (万美元)
+    usOil: 0,          // 当前已持原油USO (万美元)
+    fx: 0,             // USD/CNH 汇率 (0 表示自动取最新汇率)
+    targetCnPct: 50,   // 目标A股账户占比 %
+  }, S.loadJsonLS(S.LS.DUAL_CALC, {}));
 
   function saveUI() { S.saveJsonLS(S.LS.UI, UI); }
   function savePrefs() { S.saveJsonLS(S.LS.PREFS, PREFS); }
+  function saveDualCalc() { S.saveJsonLS(S.LS.DUAL_CALC, dualCalc); }
   function getPref(key) {
     if (!PREFS[key]) PREFS[key] = E.defaultPref(key);
     return PREFS[key];
@@ -70,12 +84,14 @@
   let portDays = 756;
   let wlSort = { key: "default", dir: -1 };
   let drawBarOpen = false;
+  let annoBarOpen = false;
   let curTool = "crosshair";
   let pendingDrawing = null;
   let rangeSel = null;
   let mainScale = null;
   let fsOpen = false;
   let fsRotated = false;
+  let fsSideOpen = true;
   let lastSyncDiag = [];
   let subSyncTimer = null;
 
@@ -157,19 +173,22 @@
     const chg1d = prevNav ? ((curNav / prevNav - 1) * 100) : (p.latest.chg1d || 0);
     const curPos = Math.round(ps.pos[pn - 1] || 0);
     const idle = Math.max(0, 100 - curPos);
+    const bondBull = Boolean(p.rotation && p.rotation.bond_bull && p.rotation.bond_bull[pn - 1]);
+    const bondW = (ps.bondRatio > 0 && bondBull) ? Math.round(idle * ps.bondRatio) : 0;
+    const cashW = Math.max(0, idle - bondW);
     const hList = E.parseHoldings(ps.holdings ? ps.holdings[pn - 1] : "", p.rotation);
     const oosCagr = ps.bt && ps.bt.OOS ? ps.bt.OOS.cagr : null;
-    const colors = ["#f04452", "#3b82f6", "#f5a623", "#00b578"];
+    const colors = ["#f04452", "#3b82f6", "#e6b85c", "#00b578"];
 
     document.getElementById("homePortfolioHero").innerHTML = `
       <div class="hero-top">
         <span class="hero-title">跨市场 4 标的组合总控</span>
-        <span class="hero-pill">${ps.label.split(" ")[0]} ›</span>
+        <span class="hero-pill">${ps.label.split(" ")[0]} · ${ps.idleMeta ? ps.idleMeta.short : "十年债"} ›</span>
       </div>
       <div class="hero-mid">
         <div>
           <div class="hero-big num ${curPos > 0 ? "up" : "muted"}">${curPos}%</div>
-          <div class="hero-lbl">当前建议总仓位</div>
+          <div class="hero-lbl">风险总仓位${bondW > 0 ? ` · 十年债 ${bondW}%` : ""}</div>
         </div>
         <div>
           <div class="num" style="font-size:17px;font-weight:700;">${curNav.toFixed(3)}</div>
@@ -179,11 +198,13 @@
       </div>
       <div class="hero-bar">
         ${hList.map((h, i) => `<div class="hero-bar-seg" style="width:${h.wt}%;background:${colors[i % colors.length]};"></div>`).join("")}
-        <div class="hero-bar-seg" style="width:${idle}%;background:var(--border-strong);"></div>
+        ${bondW > 0 ? `<div class="hero-bar-seg" style="width:${bondW}%;background:#e6b85c;opacity:0.85;"></div>` : ""}
+        ${cashW > 0 ? `<div class="hero-bar-seg" style="width:${cashW}%;background:var(--border-strong);"></div>` : ""}
       </div>
       <div class="hero-alloc">
         ${hList.map((h, i) => `<span class="alloc-tag"><span class="dot-c" style="background:${colors[i % colors.length]};"></span>${h.name} <b class="num">${h.wt}%</b></span>`).join("")}
-        <span class="alloc-tag"><span class="dot-c" style="background:var(--dim);"></span>短债/现金 <b class="num">${idle}%</b></span>
+        ${bondW > 0 ? `<span class="alloc-tag"><span class="dot-c" style="background:#e6b85c;"></span>十年债511260 <b class="num warn">${bondW}%</b></span>` : ""}
+        ${cashW > 0 ? `<span class="alloc-tag"><span class="dot-c" style="background:var(--dim);"></span>短债/现金 <b class="num">${cashW}%</b></span>` : ""}
       </div>
     `;
 
@@ -585,19 +606,23 @@
           <div class="radar-card hi">
             <div class="radar-k">
               <span>${isPinned ? dt + " 组合快照" : "当前 4 标的组合执行状态"} · ${s.label}</span>
-              <button class="chip-btn on" onclick="QTApp.switchTab('portfolio')">去组合总控</button>
+              <div style="display:flex;gap:4px;">
+                <button class="chip-btn gold" onclick="QTApp.openRebalanceCalcSheet()">双账户计算</button>
+                <button class="chip-btn on" onclick="QTApp.switchTab('portfolio')">去组合总控</button>
+              </div>
             </div>
             <div class="radar-v num">
-              总仓位 <b class="${live.curPos > 0 ? "up" : "muted"}" style="font-size:15px;">${live.curPos}%</b>
-              · 闲置短债 <b>${live.idleW}%</b>
+              风险仓 <b class="${live.curPos > 0 ? "up" : "muted"}" style="font-size:15px;">${live.curPos}%</b>
+              ${live.bondW > 0 ? ` · 十年债 <b class="warn">${live.bondW}%</b>` : ""}
+              ${live.cashW > 0 ? ` · 短债 <b>${live.cashW}%</b>` : ""}
               · 08起净值 <b>${px != null ? px.toFixed(3) : "-"}</b>${bNav != null ? ` vs 基准 <b>${bNav.toFixed(3)}</b>` : ""}
             </div>
           </div>
           <div class="radar-card">
             <div class="radar-k"><span>当日目标持仓配比与实盘换算</span><span class="mono">${dt}</span></div>
-            <div class="hero-alloc">${live.allocHtml}${live.cashHtml}</div>
+            <div class="hero-alloc">${live.allocHtml}${live.bondHtml}${live.cashHtml}</div>
             <div class="rebal-box">
-              <div class="rebal-hdr"><b>对比上周五${live.prevDt ? " (" + live.prevDt + ")" : ""} 调仓指令</b></div>
+              <div class="rebal-hdr"><b>对比上周五${live.prevDt ? " (" + live.prevDt + ")" : ""} 调仓指令${s.isBuf ? "（已滤<5%）" : ""}</b></div>
               <div class="rebal-list">${live.rebalHtml}</div>
             </div>
           </div>
@@ -882,6 +907,11 @@
     const hList = E.parseHoldings(s.holdings ? s.holdings[idx] : "", p.rotation);
     const curPos = Math.round(s.pos[idx] || 0);
     const idleW = Math.max(0, 100 - curPos);
+    const bondRatio = s.bondRatio || 0;
+    const bondBull = Boolean(p.rotation && p.rotation.bond_bull && p.rotation.bond_bull[idx]);
+    const bondW = (bondRatio > 0 && bondBull) ? Math.round(idleW * bondRatio) : 0;
+    const cashW = Math.max(0, idleW - bondW);
+
     const prevIdx = E.findPrevWeekIdx(p.dates, idx);
     const prevDt = prevIdx >= 0 ? p.dates[prevIdx] : null;
     const prevList = prevIdx >= 0 ? E.parseHoldings(s.holdings ? s.holdings[prevIdx] : "", p.rotation) : [];
@@ -890,17 +920,25 @@
     let prevTotW = 0;
     prevList.forEach((h) => { prevMap[h.key] = h.wt; prevTotW += h.wt; });
     const prevIdleW = Math.max(0, Math.round(100 - prevTotW));
+    const prevBondBull = prevIdx >= 0 && Boolean(p.rotation && p.rotation.bond_bull && p.rotation.bond_bull[prevIdx]);
+    const prevBondW = (bondRatio > 0 && prevBondBull) ? Math.round(prevIdleW * bondRatio) : 0;
+    const prevCashW = Math.max(0, prevIdleW - prevBondW);
 
     const capNum = parseFloat(liveCapitalWan);
     const hasCap = isFinite(capNum) && capNum > 0;
     const fmtAmt = (pct) => hasCap ? ` <b style="color:var(--gold);">${(capNum * pct / 100).toFixed(1)}万</b>` : "";
     const fmtDiffAmt = (dp) => hasCap ? ` / ${dp > 0 ? "+" : ""}${(capNum * dp / 100).toFixed(1)}万` : "";
-    const colors = ["#f04452", "#3b82f6", "#f5a623", "#00b578"];
+    const colors = ["#f04452", "#3b82f6", "#e6b85c", "#00b578"];
 
     const allocHtml = hList.length
       ? hList.map((h, i) => `<span class="alloc-tag"><span class="dot-c" style="background:${colors[i % colors.length]};"></span>${h.name} <b class="num">${h.wt}%</b>${fmtAmt(h.wt)} <span class="mono muted">${h.etf}</span></span>`).join("")
-      : `<span class="muted" style="font-size:11.5px;">当前 4 大宏观标的均空仓，100%${fmtAmt(100)} 停泊闲置短债/货币 ETF。</span>`;
-    const cashHtml = idleW > 0 ? `<span class="alloc-tag"><span class="dot-c" style="background:var(--dim);"></span>短债/现金 <b class="num">${idleW}%</b>${fmtAmt(idleW)} <span class="mono muted">511360/SGOV</span></span>` : "";
+      : `<span class="muted" style="font-size:11.5px;">4 大风险标的空仓，闲置资金全部切入固收防御层。</span>`;
+    const bondHtml = bondW > 0
+      ? `<span class="alloc-tag" style="border:1px solid rgba(230,184,92,0.35);"><span class="dot-c" style="background:#e6b85c;"></span>十年国债 <b class="num warn">${bondW}%</b>${fmtAmt(bondW)} <span class="mono muted">511260</span></span>`
+      : "";
+    const cashHtml = cashW > 0
+      ? `<span class="alloc-tag"><span class="dot-c" style="background:var(--dim);"></span>短债/货基 <b class="num">${cashW}%</b>${fmtAmt(cashW)} <span class="mono muted">511360/SGOV</span></span>`
+      : "";
 
     const secKeys = (p.rotation && p.rotation.sector_keys) || [];
     const secShorts = (p.rotation && p.rotation.sector_shorts) || [];
@@ -921,10 +959,17 @@
           acts.push(`<span class="muted mono" style="font-size:10.5px;">· ${secShorts[ci]} 维持 ${cw}%</span>`);
         }
       }
-      const dIdle = idleW - prevIdleW;
-      if (dIdle !== 0) {
+      const dBond = bondW - prevBondW;
+      if (dBond !== 0) {
         hasAny = true;
-        acts.push(`<span class="micro-tag info">短债 ${prevIdleW}%→${idleW}% (${dIdle > 0 ? "申购+" : "赎回"}${dIdle}%${fmtDiffAmt(dIdle)})</span>`);
+        acts.push(`<span class="micro-tag">${dBond > 0 ? "▲" : "▼"} 十年债511260 ${prevBondW}%→${bondW}% (${dBond > 0 ? "+" : ""}${dBond}%${fmtDiffAmt(dBond)})</span>`);
+      } else if (bondW > 0) {
+        acts.push(`<span class="muted mono" style="font-size:10.5px;">· 十年债511260 维持 ${bondW}%</span>`);
+      }
+      const dCash = cashW - prevCashW;
+      if (dCash !== 0) {
+        hasAny = true;
+        acts.push(`<span class="micro-tag info">短债 ${prevCashW}%→${cashW}% (${dCash > 0 ? "申购+" : "赎回"}${dCash}%${fmtDiffAmt(dCash)})</span>`);
       }
       rebalHtml = hasAny
         ? acts.join("")
@@ -933,7 +978,7 @@
       rebalHtml = `<span class="muted">已到历史起点，无前一周持仓对照。</span>`;
     }
 
-    return { hList, curPos, idleW, prevDt, allocHtml, cashHtml, rebalHtml, colors };
+    return { hList, curPos, idleW, bondW, cashW, bondBull, prevDt, allocHtml, bondHtml, cashHtml, rebalHtml, colors };
   }
 
   function renderBacktestGrid(bt) {
@@ -1097,13 +1142,15 @@
     const pref = getPref("PORTFOLIO");
     const s = E.resolveEngineSlice(DATA, "PORTFOLIO", pref);
     const n = p.dates.length;
+    const isBH = s.engKey === "binary";
 
     document.getElementById("portSchemeChips").innerHTML = Object.keys(p.engines).map((ek) =>
       `<button class="pill-tab ${ek === s.engKey ? "active" : ""}" onclick="QTApp.setPortEngine('${ek}')">${p.engines[ek].label.split(" ")[0]}</button>`
     ).join("");
 
     document.getElementById("portCtrlStrip").innerHTML = `
-      <button class="chip-btn ${pref.cash3 ? "gold" : ""}" onclick="QTApp.togglePref('PORTFOLIO','cash3')">1.5%短债吃息</button>
+      <button class="chip-btn ${!isBH && s.idleMode !== "cash0" ? "gold" : ""}" onclick="QTApp.cyclePortIdle()">${isBH ? "B&H无闲置" : s.idleMeta.btn}</button>
+      <button class="chip-btn ${!isBH && s.isBuf ? "on" : ""}" onclick="QTApp.togglePref('PORTFOLIO','portBuf')">${!isBH && s.isBuf ? "<5%缓冲:开" : "<5%缓冲:关"}</button>
       <button class="chip-btn ${pref.staged ? "on" : ""}" onclick="QTApp.togglePref('PORTFOLIO','staged')">渐进建仓</button>
       <button class="chip-btn ${pref.ma20 ? "on" : ""}" onclick="QTApp.togglePref('PORTFOLIO','ma20')">防接飞刀</button>
       <button class="chip-btn ${pref.dz ? "on" : ""}" onclick="QTApp.togglePref('PORTFOLIO','dz')">死区防阴跌</button>
@@ -1114,27 +1161,36 @@
       relBtn.textContent = UI.portRelPct ? "区间%" : "08净值";
       relBtn.classList.toggle("on", UI.portRelPct);
     }
-    ["1Y", "3Y", "ALL"].forEach((k) => {
+    [["1Y", 252], ["3Y", 756], ["10Y", 2520], ["ALL", 99999]].forEach(([k, dVal]) => {
       const b = document.getElementById("btnPortTf" + k);
-      const dVal = k === "1Y" ? 252 : (k === "3Y" ? 756 : 99999);
       if (b) b.classList.toggle("on", portDays === dVal);
     });
 
     const live = buildPortfolioLiveBlock(p, s, n - 1);
+    const bondStatusTag = live.bondBull
+      ? `<span class="micro-tag">511260 ≥ MA60 承接</span>`
+      : `<span class="micro-tag ok">511260 &lt; MA60 退短债</span>`;
+
     document.getElementById("portSummaryCard").innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
         <div>
-          <div style="font-size:11px;color:var(--sub);">${s.label}${pref.cash3 ? " · 含1.5%短债吃息" : ""}</div>
-          <div class="num up" style="font-size:24px;font-weight:700;margin-top:2px;">总仓位 ${live.curPos}% <span style="font-size:12px;color:var(--sub);font-weight:500;">(闲置短债 ${live.idleW}%)</span></div>
+          <div style="font-size:11px;color:var(--sub);">${s.label} · ${s.idleMeta.tag}${s.isBuf ? " · <5%缓冲" : ""}</div>
+          <div class="num up" style="font-size:23px;font-weight:700;margin-top:2px;">
+            风险仓 ${live.curPos}%
+            ${live.bondW > 0 ? `<span class="warn" style="font-size:13px;font-weight:700;"> + 十年债 ${live.bondW}%</span>` : ""}
+            ${live.cashW > 0 ? `<span style="font-size:12px;color:var(--sub);font-weight:500;"> (短债 ${live.cashW}%)</span>` : ""}
+          </div>
         </div>
+        ${!isBH && s.bondRatio > 0 ? bondStatusTag : ""}
       </div>
       <div class="hero-bar" style="height:8px;margin:10px 0;">
         ${live.hList.map((h, i) => `<div class="hero-bar-seg" style="width:${h.wt}%;background:${live.colors[i % live.colors.length]};"></div>`).join("")}
-        <div class="hero-bar-seg" style="width:${live.idleW}%;background:var(--border-strong);"></div>
+        ${live.bondW > 0 ? `<div class="hero-bar-seg" style="width:${live.bondW}%;background:#e6b85c;opacity:0.88;"></div>` : ""}
+        ${live.cashW > 0 ? `<div class="hero-bar-seg" style="width:${live.cashW}%;background:var(--border-strong);"></div>` : ""}
       </div>
-      <div class="hero-alloc" id="portLiveAllocEl">${live.allocHtml}${live.cashHtml}</div>
+      <div class="hero-alloc" id="portLiveAllocEl">${live.allocHtml}${live.bondHtml}${live.cashHtml}</div>
       <div class="live-cap-row">
-        <span style="color:var(--text-2);font-weight:600;">实盘总资金换算（仅存本机）</span>
+        <span style="color:var(--text-2);font-weight:600;">单池总资金换算（仅存本机）</span>
         <div style="display:flex;align-items:center;gap:5px;">
           <input type="number" inputmode="decimal" min="0" step="1" class="live-cap-input" placeholder="如 100" value="${liveCapitalWan.replace(/"/g, "&quot;")}" oninput="QTApp.setLiveCapital(this.value)" />
           <span class="muted">万元</span>
@@ -1142,11 +1198,15 @@
       </div>
       <div class="rebal-box">
         <div class="rebal-hdr">
-          <b>对比上周五${live.prevDt ? " (" + live.prevDt + ")" : ""} 调仓指令</b>
+          <b>对比上周五${live.prevDt ? " (" + live.prevDt + ")" : ""} 调仓指令${s.isBuf ? "（已滤<5%微调）" : ""}</b>
           <span class="mono">周五收盘确认 · 周一执行</span>
         </div>
         <div class="rebal-list" id="portLiveRebalEl">${live.rebalHtml}</div>
       </div>
+      <button class="calc-entry-btn" onclick="QTApp.openRebalanceCalcSheet()">
+        <span>🧮 A股 + 美股 双账户动态调仓计算器</span>
+        <span style="font-size:10.5px;opacity:0.85;">含汇率折算 / 差额 / 手数 ›</span>
+      </button>
     `;
 
     if (resetViewport || chartState.port.end <= chartState.port.start) {
@@ -1174,6 +1234,9 @@
     const i1 = Math.max(i0 + 9, Math.min(n - 1, st.end));
     const ci = (st.crossLocked && st.crossIdx >= i0 && st.crossIdx <= i1) ? st.crossIdx : i1;
 
+    const pStep = document.getElementById("portCrossStepper");
+    if (pStep) pStep.classList.toggle("show", Boolean(st.crossLocked && st.crossIdx >= i0 && st.crossIdx <= i1));
+
     C.drawPortfolioNav(document.getElementById("portCanvas"), p, s, i0, i1, st.crossLocked ? st.crossIdx : -1, UI.portRelPct);
     C.drawSubChart(document.getElementById("portDdCanvas"), "dd", {
       asset: p, slice: s, derived, i0, i1, crossIdx: st.crossLocked ? st.crossIdx : -1,
@@ -1184,23 +1247,29 @@
     const retN = (nav[ci] / (nav[i0] || 1) - 1) * 100;
     const retB = bench ? (bench[ci] / (bench[i0] || 1) - 1) * 100 : null;
     document.getElementById("portChartHud").innerHTML = UI.portRelPct
-      ? `<b style="color:var(--text);">${p.dates[ci]}</b> <span class="warn">区间策略 ${E.fmtSigned(retN, 1, "%")}</span> ${retB !== null ? `<span class="muted">等权基准 ${E.fmtSigned(retB, 1, "%")}</span> <span class="accent">超额 ${E.fmtSigned(retN - retB, 1, "%")}</span>` : ""}`
-      : `<b style="color:var(--text);">${p.dates[ci]}</b> <span class="warn">08起净值 ${(nav[ci] || 0).toFixed(3)}</span> ${bench ? `<span class="muted">等权基准 ${(bench[ci] || 0).toFixed(3)}</span>` : ""}`;
+      ? `<b style="color:var(--text);">${p.dates[ci]}${st.crossLocked ? " [定格]" : ""}</b> <span class="warn">区间策略 ${E.fmtSigned(retN, 1, "%")}</span> ${retB !== null ? `<span class="muted">等权基准 ${E.fmtSigned(retB, 1, "%")}</span> <span class="accent">超额 ${E.fmtSigned(retN - retB, 1, "%")}</span>` : ""}`
+      : `<b style="color:var(--text);">${p.dates[ci]}${st.crossLocked ? " [定格]" : ""}</b> <span class="warn">08起净值 ${(nav[ci] || 0).toFixed(3)}</span> ${bench ? `<span class="muted">等权基准 ${(bench[ci] || 0).toFixed(3)}</span>` : ""}`;
     document.getElementById("portDdBar").innerHTML = `
       <span><b class="accent">水下回撤</b> · 组合 vs 等权</span>
       <span>策略 ${(derived.ddStrat[ci] || 0).toFixed(1)}% / 基准 ${(derived.ddAsset[ci] || 0).toFixed(1)}%</span>
     `;
   }
 
-  /* ==================== FULLSCREEN LANDSCAPE ==================== */
+  /* ==================== FULLSCREEN LANDSCAPE (Full Feature Parity + Trap-Free Crosshair!) ==================== */
   function layoutFullscreen() {
     const stage = document.getElementById("fsStage");
     fsRotated = window.innerHeight > window.innerWidth;
     stage.classList.toggle("rotated", fsRotated);
-    const totalH = (fsRotated ? window.innerWidth : window.innerHeight) - 38;
+    const crossVisible = document.getElementById("fsCrossBar").classList.contains("show");
+    const chromeH = 40 + (crossVisible ? 30 : 0);
+    const totalH = Math.max(200, (fsRotated ? window.innerWidth : window.innerHeight) - chromeH);
     document.getElementById("fsMainCanvas").style.height = Math.round(totalH * 0.56) + "px";
     document.getElementById("fsScoreCanvas").style.height = Math.round(totalH * 0.22) + "px";
     document.getElementById("fsPosCanvas").style.height = Math.round(totalH * 0.22) + "px";
+    const sideEl = document.getElementById("fsSidebar");
+    if (sideEl) sideEl.classList.toggle("hidden", !fsSideOpen);
+    const sideBtn = document.getElementById("fsSideToggle");
+    if (sideBtn) sideBtn.classList.toggle("on", fsSideOpen);
   }
 
   function drawFullscreenCharts() {
@@ -1212,31 +1281,90 @@
     const n = a.dates.length;
     const i0 = Math.max(0, Math.min(n - 10, st.start));
     const i1 = Math.max(i0 + 9, Math.min(n - 1, st.end));
-    const ci = (st.crossLocked && st.crossIdx >= i0 && st.crossIdx <= i1) ? st.crossIdx : i1;
+    const isLocked = Boolean(st.crossLocked && st.crossIdx >= i0 && st.crossIdx <= i1);
+    const ci = isLocked ? st.crossIdx : i1;
     const pCur = s.mainPrice[ci], prevP = ci > 0 ? s.mainPrice[ci - 1] : pCur;
     const chg = prevP ? ((pCur / prevP - 1) * 100) : 0;
 
+    // Sync Crosshair Bar in Landscape (never trapped!)
+    const crossBar = document.getElementById("fsCrossBar");
+    const wasShown = crossBar.classList.contains("show");
+    crossBar.classList.toggle("show", isLocked);
+    if (isLocked) {
+      document.getElementById("fsCrossLabel").textContent = `定格 ${a.dates[ci]} · 轻点图表或滑离十字线即可解除`;
+    }
+    if (wasShown !== isLocked) layoutFullscreen();
+
+    // Sync Topbar Controls (Asset, Timeframe, 区间%, Portfolio Idle/Buf, Log)
+    const ab = document.getElementById("fsAssetBtn");
+    if (ab) ab.textContent = E.SHORT_LABEL[curAsset] + " ▾";
+
+    document.querySelectorAll("#fsActions [data-fsdays]").forEach((b) => {
+      b.classList.toggle("on", parseInt(b.dataset.fsdays, 10) === viewDays);
+    });
+
+    const relBtn = document.getElementById("fsRelPctBtn");
+    if (relBtn) {
+      relBtn.style.display = (a.is_rotation || a.is_portfolio) ? "inline-flex" : "none";
+      relBtn.textContent = UI.portRelPct ? "区间%" : "08净值";
+      relBtn.classList.toggle("on", UI.portRelPct);
+    }
+    const idleBtn = document.getElementById("fsIdleBtn");
+    const bufBtn = document.getElementById("fsBufBtn");
+    if (idleBtn && bufBtn) {
+      const showPort = Boolean(a.is_portfolio);
+      idleBtn.style.display = showPort ? "inline-flex" : "none";
+      bufBtn.style.display = showPort ? "inline-flex" : "none";
+      if (showPort) {
+        idleBtn.textContent = s.engKey === "binary" ? "B&H" : s.idleMeta.short;
+        idleBtn.classList.toggle("gold", s.engKey !== "binary" && s.idleMode !== "cash0");
+        bufBtn.textContent = s.isBuf ? "5%缓冲:开" : "5%缓冲:关";
+        bufBtn.classList.toggle("on", s.isBuf);
+      }
+    }
+
     document.getElementById("fsLogBtn").classList.toggle("on", UI.overlays.logScale);
+    const segRet = ((pCur / (s.mainPrice[i0] || 1)) - 1) * 100;
     document.getElementById("fsHeaderInfo").innerHTML = `
-      <b class="accent">${E.SHORT_LABEL[curAsset]}</b>
-      <b class="${chg >= 0 ? "up" : "down"}">${E.fmtPrice(pCur)}</b>
+      <b class="${chg >= 0 ? "up" : "down"}">${(a.is_portfolio && UI.portRelPct) ? E.fmtSigned(segRet, 1, "%") : E.fmtPrice(pCur)}</b>
       <span class="${chg >= 0 ? "up" : "down"}">${E.fmtSigned(chg, 2, "%")}</span>
       <span class="muted">${a.dates[ci]}</span>
-      <span>分 <b class="accent">${(s.score[ci] || 0).toFixed(1)}</b></span>
-      <span>仓 <b class="${(s.pos[ci] || 0) > 0 ? "up" : "muted"}">${Math.round(s.pos[ci] || 0)}%</b></span>
+      ${a.is_portfolio ? `<span>风仓 <b class="up">${Math.round(s.pos[ci] || 0)}%</b></span>` : `<span>分 <b class="accent">${(s.score[ci] || 0).toFixed(1)}</b></span><span>仓 <b class="${(s.pos[ci] || 0) > 0 ? "up" : "muted"}">${Math.round(s.pos[ci] || 0)}%</b></span>`}
     `;
 
     C.drawMainChart(document.getElementById("fsMainCanvas"), {
       asset: a, slice: s, assetKey: curAsset, i0, i1,
-      crossIdx: st.crossLocked ? st.crossIdx : -1,
-      overlays: UI.overlays, drawings: DRAWINGS[curAsset] || [], pendingDrawing, rangeSel, isFs: true,
+      crossIdx: isLocked ? st.crossIdx : -1,
+      overlays: UI.overlays, drawings: DRAWINGS[curAsset] || [], pendingDrawing, rangeSel,
+      isFs: true,
+      portRelPct: UI.portRelPct,
     });
-    C.drawSubChart(document.getElementById("fsScoreCanvas"), UI.sub1, {
-      asset: a, slice: s, derived, i0, i1, crossIdx: st.crossLocked ? st.crossIdx : -1,
+    const fsSub1Mode = a.is_portfolio ? "dd" : UI.sub1;
+    const fsSub2Mode = a.is_portfolio ? "pos" : UI.sub2;
+    C.drawSubChart(document.getElementById("fsScoreCanvas"), fsSub1Mode, {
+      asset: a, slice: s, derived, i0, i1, crossIdx: isLocked ? st.crossIdx : -1,
     });
-    C.drawSubChart(document.getElementById("fsPosCanvas"), UI.sub2, {
-      asset: a, slice: s, derived, i0, i1, crossIdx: st.crossLocked ? st.crossIdx : -1,
+    C.drawSubChart(document.getElementById("fsPosCanvas"), fsSub2Mode, {
+      asset: a, slice: s, derived, i0, i1, crossIdx: isLocked ? st.crossIdx : -1,
     });
+
+    if (!fsSideOpen) return;
+    if (a.is_portfolio) {
+      const live = buildPortfolioLiveBlock(a, s, ci);
+      document.getElementById("fsSidebar").innerHTML = `
+        <div style="color:var(--gold);font-weight:700;margin-bottom:5px;">组合当日持仓 (${a.dates[ci]})</div>
+        <div class="fs-kv"><span class="muted">风险总仓</span><b class="mono up">${live.curPos}%</b></div>
+        ${live.hList.map((h) => `<div class="fs-kv"><span>${h.name}</span><b class="mono">${h.wt}%</b></div>`).join("")}
+        ${live.bondW > 0 ? `<div class="fs-kv"><span class="warn">十年债511260</span><b class="mono warn">${live.bondW}%</b></div>` : ""}
+        ${live.cashW > 0 ? `<div class="fs-kv"><span class="muted">短债/现金</span><b class="mono">${live.cashW}%</b></div>` : ""}
+        <div class="fs-kv"><span class="muted">水下回撤</span><b class="mono down">${(derived.ddStrat[ci] || 0).toFixed(1)}%</b></div>
+        <div class="fs-kv"><span class="muted">闲置引擎</span><b class="mono">${s.idleMeta.short}</b></div>
+        <div style="margin-top:8px;">
+          <button class="chip-btn gold" style="width:100%;justify-content:center;" onclick="QTApp.openRebalanceCalcSheet()">🧮 双账户计算器</button>
+        </div>
+      `;
+      return;
+    }
 
     const ma20v = a.ma20 ? a.ma20[ci] : null, ma60v = a.ma60 ? a.ma60[ci] : null;
     const stopv = (s.stopPx && (s.pos[ci] || 0) > 0) ? s.stopPx[ci] : null;
@@ -1253,13 +1381,13 @@
       <div class="fs-kv"><span class="muted">策略回撤</span><b class="mono down">${(derived.ddStrat[ci] || 0).toFixed(1)}%</b></div>
       <div style="color:var(--accent);font-weight:700;margin:9px 0 4px;">核心正交分</div>
       ${facs.map((o) => {
-        const info = E.getObservableScore(o, s.engKey, ci, st.crossLocked);
+        const info = E.getObservableScore(o, s.engKey, ci, isLocked);
         const sc = info.score;
         const cls = sc == null ? "muted" : (sc >= s.enter ? "up" : (sc <= s.exit ? "down" : "warn"));
         return `<div class="fs-kv"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:118px;">${o.name.slice(0, 9)}</span><b class="mono ${cls}">${sc != null ? Math.round(sc) : "—"}</b></div>`;
       }).join("")}
       ${auxFacs.length ? `<div style="color:var(--purple);font-weight:700;margin:9px 0 4px;">辅盘参考分</div>` + auxFacs.map((o) => {
-        const info = E.getObservableScore(o, s.engKey, ci, st.crossLocked);
+        const info = E.getObservableScore(o, s.engKey, ci, isLocked);
         const sc = info.score;
         const cls = sc == null ? "muted" : (sc >= s.enter ? "up" : (sc <= s.exit ? "down" : "warn"));
         return `<div class="fs-kv"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:118px;">${o.name.slice(0, 9)}</span><b class="mono ${cls}">${sc != null ? Math.round(sc) : "—"}</b></div>`;
@@ -1403,7 +1531,24 @@
       </div>
     `).join("");
 
+    const portExtrasHtml = a.is_portfolio ? `
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+        <div style="font-size:11.5px;font-weight:700;color:var(--gold);margin-bottom:6px;">闲置资金跷跷板引擎（511260 十年国债 ≥ MA60）</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
+          ${E.PORT_IDLE_ORDER.map((im) => {
+            const m = E.PORT_IDLE_META[im];
+            return `<button class="chip-btn ${s.idleMode === im ? "gold" : ""}" style="height:32px;justify-content:center;" onclick="QTApp.setPortIdle('${im}',true)">${m.short}</button>`;
+          }).join("")}
+        </div>
+        <div class="switch-row">
+          <div><div style="font-weight:600;">&lt;5% 无交易调仓缓冲带</div><div class="opt-sub">过滤已有持仓 &lt;5% 的周频微调，新开仓与清仓永远立即执行</div></div>
+          <div class="toggle ${pref.portBuf !== false ? "on" : ""}" onclick="QTApp.togglePref('PORTFOLIO','portBuf',true)"></div>
+        </div>
+      </div>
+    ` : "";
+
     const switchesHtml = `
+      ${portExtrasHtml}
       <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
         <div style="font-size:11.5px;font-weight:700;color:var(--sub);margin-bottom:4px;">风控与仓位执行模块（同步桌面端）</div>
         <div class="switch-row">
@@ -1419,13 +1564,286 @@
           <div><div style="font-weight:600;">死区防阴跌</div><div class="opt-sub">45~55 滞回死区中持续走弱时主动风控降仓</div></div>
           <div class="toggle ${pref.dz ? "on" : ""}" onclick="QTApp.togglePref('${curAsset}','dz',true)"></div>
         </div>` : ""}
+        ${!a.is_portfolio ? `
         <div class="switch-row">
           <div><div style="font-weight:600;">15% 波动率目标控仓</div><div class="opt-sub">切换主图与回测为周频 15% 目标波动率实仓</div></div>
           <div class="toggle ${pref.volMode ? "on" : ""}" onclick="QTApp.togglePref('${curAsset}','volMode',true)"></div>
-        </div>
+        </div>` : ""}
       </div>
     `;
     openSheet("策略引擎与风控开关", engHtml + switchesHtml);
+  }
+
+  /* ==================== DUAL-ACCOUNT DYNAMIC REBALANCE CALCULATOR (CN + US) ==================== */
+  function getDefaultFx() {
+    const m = (DATA && DATA.meta) || {};
+    return (m.fx_usdcnh && isFinite(m.fx_usdcnh) && m.fx_usdcnh > 4) ? Number(m.fx_usdcnh) : 7.25;
+  }
+
+  function computeDualCalcResultHtml() {
+    if (!DATA) return "";
+    const fx = (Number(dualCalc.fx) > 3) ? Number(dualCalc.fx) : getDefaultFx();
+    const cnCap = Math.max(0, Number(dualCalc.cnCap) || 0);      // 万元 RMB
+    const cnHold = Math.max(0, Number(dualCalc.cnHold) || 0);    // 万元 RMB (510300)
+    const cnBond = Math.max(0, Number(dualCalc.cnBond) || 0);    // 万元 RMB (511260)
+    const usCap = Math.max(0, Number(dualCalc.usCap) || 0);      // 万美元 USD
+    const usHold = Math.max(0, Number(dualCalc.usHold) || 0);    // 万美元 USD (QQQ)
+    const usGold = Math.max(0, Number(dualCalc.usGold) || 0);    // 万美元 USD (GLD)
+    const usOil = Math.max(0, Number(dualCalc.usOil) || 0);      // 万美元 USD (USO)
+    const tgtCnPct = Math.max(10, Math.min(90, Number(dualCalc.targetCnPct) || 50));
+
+    const usCapCny = usCap * fx; // 万人民币
+    const totCny = cnCap + usCapCny;
+    const actualCnPct = totCny > 0 ? (cnCap / totCny) * 100 : 50;
+    const actualUsPct = totCny > 0 ? (usCapCny / totCny) * 100 : 50;
+    const drift = actualCnPct - tgtCnPct;
+    const absDrift = Math.abs(drift);
+
+    // Live strategy signals & prices
+    const aCN = DATA.assets.CSI300_ETF;
+    const aUS = DATA.assets.NDX;
+    const aGLD = DATA.assets.GOLD;
+    const aOIL = DATA.assets.OIL;
+    const aPort = DATA.assets.PORTFOLIO;
+
+    const sCN = E.resolveEngineSlice(DATA, "CSI300_ETF", getPref("CSI300_ETF"));
+    const sUS = E.resolveEngineSlice(DATA, "NDX", getPref("NDX"));
+    const sGLD = E.resolveEngineSlice(DATA, "GOLD", getPref("GOLD"));
+    const sOIL = E.resolveEngineSlice(DATA, "OIL", getPref("OIL"));
+    const sPort = E.resolveEngineSlice(DATA, "PORTFOLIO", getPref("PORTFOLIO"));
+
+    const posCN = Math.round(sCN.pos[aCN.dates.length - 1] || 0);
+    const posUS = Math.round(sUS.pos[aUS.dates.length - 1] || 0);
+    const posGLD = Math.round(sGLD.pos[aGLD.dates.length - 1] || 0);
+    const posOIL = Math.round(sOIL.pos[aOIL.dates.length - 1] || 0);
+
+    const px510300 = aCN.price[aCN.dates.length - 1] || 4.0;
+    const px511260 = (DATA.meta && DATA.meta.etf511260_px) || 135.0;
+    const pn = aPort.dates.length;
+    const bondBull = Boolean(aPort.rotation && aPort.rotation.bond_bull && aPort.rotation.bond_bull[pn - 1]);
+    const bondRatio = sPort.bondRatio != null ? sPort.bondRatio : 1.0;
+
+    // Helper: format buy/sell action pill with <5% buffer hint
+    const fmtTicket = (name, code, tgtAmt, curAmt, unitStr, pxForLots, capBase) => {
+      const diff = tgtAmt - curAmt;
+      const pctDiff = capBase > 0 ? (Math.abs(diff) / capBase) * 100 : 0;
+      const isZeroEdge = (tgtAmt <= 0.001 && curAmt > 0.001) || (curAmt <= 0.001 && tgtAmt > 0.001);
+      let cls = "hold", txt = "维持不动";
+      if (!isZeroEdge && sPort.isBuf && pctDiff > 0 && pctDiff < 5 && Math.abs(diff) > 0.005) {
+        cls = "hold";
+        txt = `差${diff > 0 ? "+" : ""}${diff.toFixed(2)}${unitStr} (<5%忽略)`;
+      } else if (diff > 0.01) {
+        cls = "buy";
+        txt = `买入 +${diff.toFixed(2)}${unitStr}`;
+      } else if (diff < -0.01) {
+        cls = "sell";
+        txt = `卖出 ${diff.toFixed(2)}${unitStr}`;
+      }
+      let lotHint = "";
+      if (pxForLots && pxForLots > 0 && Math.abs(diff) > 0.01 && cls !== "hold") {
+        // unitStr is 万元 -> diff * 10000 RMB / px / 100 shares = 手
+        const lots = Math.floor((Math.abs(diff) * 10000) / pxForLots / 100);
+        if (lots > 0) lotHint = ` · 约 ${lots} 手 (${lots * 100}股)`;
+      }
+      return `
+        <div class="calc-ticket-row">
+          <div style="min-width:0;">
+            <div style="font-weight:700;color:var(--text);">${name} <span class="mono muted" style="font-size:10px;">${code}</span></div>
+            <div class="mono muted" style="font-size:10px;">目标 ${tgtAmt.toFixed(2)}${unitStr} · 现有 ${curAmt.toFixed(2)}${unitStr}${lotHint}</div>
+          </div>
+          <span class="calc-act-pill ${cls} mono">${txt}</span>
+        </div>
+      `;
+    };
+
+    // Drift Diagnosis Card
+    let driftAdvice = "";
+    if (totCny <= 0) {
+      driftAdvice = `<span class="muted">请在上方输入 A 股和美股账户总资金。</span>`;
+    } else if (absDrift <= 10) {
+      driftAdvice = `<span class="down" style="font-weight:600;">双账户配比健康（偏离 ${drift >= 0 ? "+" : ""}${drift.toFixed(1)}% ≤ ±10%）</span>：日常<b>完全无需跨境换汇</b>，各自账户内按下方指令调仓即可。`;
+    } else {
+      const targetCnAmt = totCny * (tgtCnPct / 100);
+      const gapCny = targetCnAmt - cnCap;
+      driftAdvice = gapCny > 0
+        ? `<span class="warn" style="font-weight:700;">美股账户偏重 +${absDrift.toFixed(1)}%</span>：建议后续新增现金优先入金 <b>A 股账户约 ${gapCny.toFixed(1)} 万元</b>，或在半年度再平衡时调拨。`
+        : `<span class="warn" style="font-weight:700;">A 股账户偏重 +${absDrift.toFixed(1)}%</span>：建议后续新增现金优先补 <b>美股账户约 ${(Math.abs(gapCny) / fx).toFixed(2)} 万美元</b>，或在 A 股内加配场内纳指 QDII (513100) 对冲。`;
+    }
+
+    const driftHtml = `
+      <div class="calc-drift-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+          <b>全局折算总资产</b>
+          <span class="mono warn" style="font-weight:700;">¥${totCny.toFixed(1)}万 / $${(totCny / fx).toFixed(2)}万</span>
+        </div>
+        <div class="calc-drift-bar">
+          <div style="width:${actualCnPct.toFixed(1)}%;background:var(--up);"></div>
+          <div style="width:${actualUsPct.toFixed(1)}%;background:var(--accent);"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:6px;" class="mono">
+          <span class="up">A股账户 ${actualCnPct.toFixed(1)}% (目标${tgtCnPct}%)</span>
+          <span class="accent">美股账户 ${actualUsPct.toFixed(1)}% (目标${100 - tgtCnPct}%)</span>
+        </div>
+        <div style="font-size:11px;line-height:1.5;color:var(--text-2);">${driftAdvice}</div>
+      </div>
+    `;
+
+    // Mode 1: Split Independent Accounts (Zero Cross-Border FX!)
+    if (dualCalc.mode === "split") {
+      // A-share account targets
+      const cnRiskTgt = cnCap * (posCN / 100);
+      const cnIdle = Math.max(0, cnCap - cnRiskTgt);
+      const cnBondTgt = (bondRatio > 0 && bondBull) ? cnIdle * bondRatio : 0;
+      const cnCashTgt = Math.max(0, cnIdle - cnBondTgt);
+      const cnCurCash = Math.max(0, cnCap - cnHold - cnBond);
+
+      // US account targets
+      let usTickets = "";
+      if (dualCalc.usMode === "overseas3") {
+        // US account runs NDX + GOLD + OIL (normalized equally or active 1/3 each capped at 50% per asset)
+        const activeList = [
+          { name: "纳指100", code: "QQQ", pos: posUS, cur: usHold },
+          { name: "黄金ETF", code: "GLD", pos: posGLD, cur: usGold },
+          { name: "原油ETF", code: "USO", pos: posOIL, cur: usOil },
+        ];
+        const activeN = activeList.filter((x) => x.pos > 0).length;
+        const capW = activeN > 0 ? Math.min(0.50, 1.0 / activeN) : 0;
+        let totUsRisk = 0;
+        usTickets = activeList.map((x) => {
+          const w = x.pos > 0 ? capW * (x.pos / 100) : 0;
+          const tgt = usCap * w;
+          totUsRisk += tgt;
+          return fmtTicket(`${x.name} (${Math.round(w * 100)}%)`, x.code, tgt, x.cur, "万$", null, usCap);
+        }).join("");
+        const usCashTgt = Math.max(0, usCap - totUsRisk);
+        const usCurCash = Math.max(0, usCap - usHold - usGold - usOil);
+        usTickets += fmtTicket(`超短美债 (${usCap > 0 ? Math.round((usCashTgt / usCap) * 100) : 0}%)`, "SGOV/BIL", usCashTgt, usCurCash, "万$", null, usCap);
+      } else {
+        const usRiskTgt = usCap * (posUS / 100);
+        const usCashTgt = Math.max(0, usCap - usRiskTgt);
+        const usCurCash = Math.max(0, usCap - usHold);
+        usTickets =
+          fmtTicket(`纳指100 ETF (${posUS}%)`, "QQQ", usRiskTgt, usHold, "万$", null, usCap) +
+          fmtTicket(`超短美债/货基 (${100 - posUS}%)`, "SGOV/BIL", usCashTgt, usCurCash, "万$", null, usCap);
+      }
+
+      return `
+        ${driftHtml}
+        <div class="calc-ticket">
+          <div class="calc-box-hdr">
+            <span>🇨🇳 A 股人民币账户调仓单（总 ¥${cnCap.toFixed(1)}万）</span>
+            <span class="micro-tag ${posCN > 0 ? "danger" : "ok"}">A股信号 ${posCN}%</span>
+          </div>
+          ${fmtTicket(`沪深300 ETF (${posCN}%)`, `510300 · 现价${px510300.toFixed(3)}`, cnRiskTgt, cnHold, "万", px510300, cnCap)}
+          ${fmtTicket(`十年国债 ETF (${cnCap > 0 ? Math.round((cnBondTgt / cnCap) * 100) : 0}%)`, `511260 · ${bondBull ? "≥MA60承接" : "<MA60熔断"}`, cnBondTgt, cnBond, "万", px511260, cnCap)}
+          ${fmtTicket(`短融/货币 ETF (${cnCap > 0 ? Math.round((cnCashTgt / cnCap) * 100) : 0}%)`, "511360/511880", cnCashTgt, cnCurCash, "万", null, cnCap)}
+        </div>
+        <div class="calc-ticket">
+          <div class="calc-box-hdr">
+            <span>🇺🇸 美股美元账户调仓单（总 $${usCap.toFixed(2)}万）</span>
+            <span class="micro-tag ${posUS > 0 ? "danger" : "ok"}">纳指信号 ${posUS}%</span>
+          </div>
+          ${usTickets}
+        </div>
+      `;
+    }
+
+    // Mode 2: Global 4-Asset Unified Portfolio Pool mapped across 2 Accounts
+    const hList = E.parseHoldings(sPort.holdings ? sPort.holdings[pn - 1] : "", aPort.rotation);
+    const wMap = { CSI300_ETF: 0, NDX: 0, GOLD: 0, OIL: 0 };
+    hList.forEach((h) => { wMap[h.key] = h.wt; });
+    const totRiskW = Math.round(sPort.pos[pn - 1] || 0);
+    const idleW = Math.max(0, 100 - totRiskW);
+    const bondW = (bondRatio > 0 && bondBull) ? Math.round(idleW * bondRatio) : 0;
+
+    // Global targets in RMB (万) & USD (万$)
+    const gCnTgt = totCny * (wMap.CSI300_ETF / 100);
+    const gUsTgtUsd = (totCny * (wMap.NDX / 100)) / fx;
+    const gGldTgtUsd = (totCny * (wMap.GOLD / 100)) / fx;
+    const gOilTgtUsd = (totCny * (wMap.OIL / 100)) / fx;
+    const usNeedUsd = gUsTgtUsd + gGldTgtUsd + gOilTgtUsd;
+    const usShortfallUsd = Math.max(0, usNeedUsd - usCap);
+    const cnOverflowCny = Math.max(0, gCnTgt - cnCap);
+
+    // Remaining idle inside each account
+    const cnIdleRem = Math.max(0, cnCap - Math.min(cnCap, gCnTgt));
+    const cnBondTgtG = Math.min(cnIdleRem, (bondRatio > 0 && bondBull) ? (totCny * (bondW / 100)) : 0);
+    const cnCashTgtG = Math.max(0, cnIdleRem - cnBondTgtG);
+    const usCashTgtG = Math.max(0, usCap - Math.min(usCap, usNeedUsd));
+
+    const gapWarn = (usShortfallUsd > 0.05 || cnOverflowCny > 0.5)
+      ? `<div class="guide-stop-box" style="margin-bottom:8px;font-size:11px;">
+          <b>跨账户现金边界提示：</b>
+          ${usShortfallUsd > 0.05 ? `海外目标共需 <b>$${usNeedUsd.toFixed(2)}万</b>，超出美股账户余额 <b>$${usShortfallUsd.toFixed(2)}万</b>（约 ¥${(usShortfallUsd * fx).toFixed(1)}万）—— <b>无需换汇</b>，可直接在 A 股账户买入场内 QDII（<b>513100 纳指ETF / 518880 黄金ETF</b>）补齐缺口！` : ""}
+          ${cnOverflowCny > 0.5 ? ` A股目标 ¥${gCnTgt.toFixed(1)}万 超出 A股账户余额 ¥${cnOverflowCny.toFixed(1)}万，可按上限满仓执行或美股补买 ASHR。` : ""}
+        </div>`
+      : `<div style="font-size:11px;color:var(--down);margin-bottom:8px;padding:6px 9px;border-radius:8px;background:var(--down-soft);">✓ 两账户各自余额均足以覆盖当前「${sPort.label.split(" ")[0]}」全局目标，无需换汇或跨市场调拨。</div>`;
+
+    return `
+      ${driftHtml}
+      ${gapWarn}
+      <div class="calc-ticket">
+        <div class="calc-box-hdr">
+          <span>🇨🇳 A 股账户分配（${sPort.label.split(" ")[0]} 全局映射）</span>
+          <span class="mono muted">总权重 A股${wMap.CSI300_ETF}%</span>
+        </div>
+        ${fmtTicket(`沪深300 ETF (全局${wMap.CSI300_ETF}%)`, `510300 · 现价${px510300.toFixed(3)}`, Math.min(cnCap, gCnTgt), cnHold, "万", px510300, Math.max(1, cnCap))}
+        ${fmtTicket(`十年国债 ETF (闲置优先承接)`, `511260 · ${bondBull ? "≥MA60" : "<MA60"}`, cnBondTgtG, cnBond, "万", px511260, Math.max(1, cnCap))}
+        ${fmtTicket(`短融/货基`, "511360", cnCashTgtG, Math.max(0, cnCap - cnHold - cnBond), "万", null, Math.max(1, cnCap))}
+      </div>
+      <div class="calc-ticket">
+        <div class="calc-box-hdr">
+          <span>🇺🇸 美股账户分配（纳指${wMap.NDX}% · 黄金${wMap.GOLD}% · 原油${wMap.OIL}%）</span>
+        </div>
+        ${fmtTicket(`纳指100 ETF (全局${wMap.NDX}%)`, "QQQ", gUsTgtUsd, usHold, "万$", null, Math.max(1, usCap))}
+        ${fmtTicket(`黄金 ETF (全局${wMap.GOLD}%)`, "GLD", gGldTgtUsd, usGold, "万$", null, Math.max(1, usCap))}
+        ${fmtTicket(`原油 ETF (全局${wMap.OIL}%)`, "USO", gOilTgtUsd, usOil, "万$", null, Math.max(1, usCap))}
+        ${fmtTicket(`超短美债`, "SGOV/BIL", usCashTgtG, Math.max(0, usCap - usHold - usGold - usOil), "万$", null, Math.max(1, usCap))}
+      </div>
+    `;
+  }
+
+  function openRebalanceCalcSheet() {
+    if (!DATA) return;
+    const fxVal = (Number(dualCalc.fx) > 3) ? Number(dualCalc.fx) : getDefaultFx();
+    const isSplit = dualCalc.mode === "split";
+    const showUs3 = (!isSplit) || dualCalc.usMode === "overseas3";
+    const html = `
+      <div class="calc-mode-tabs">
+        <button class="calc-mode-btn ${isSplit ? "active" : ""}" onclick="QTApp.setDualCalcMode('split')">双账户独立（零换汇）</button>
+        <button class="calc-mode-btn ${!isSplit ? "active" : ""}" onclick="QTApp.setDualCalcMode('global')">全局 4 标的资金池</button>
+      </div>
+      <div class="calc-box">
+        <div class="calc-box-hdr">
+          <span>🇨🇳 A 股人民币账户（万元）</span>
+          <span class="mono muted" style="font-size:10px;">仅存本机</span>
+        </div>
+        <div class="calc-grid-2">
+          <div class="calc-field"><label>A股账户总资金 (万)</label><input type="number" inputmode="decimal" step="1" value="${dualCalc.cnCap}" oninput="QTApp.setDualCalcField('cnCap',this.value)" /></div>
+          <div class="calc-field"><label>现持 510300 (万)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.cnHold}" oninput="QTApp.setDualCalcField('cnHold',this.value)" /></div>
+          <div class="calc-field"><label>现持十年债 511260 (万)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.cnBond}" oninput="QTApp.setDualCalcField('cnBond',this.value)" /></div>
+          <div class="calc-field"><label>参考汇率 USD/CNH</label><input type="number" inputmode="decimal" step="0.01" value="${fxVal.toFixed(4)}" oninput="QTApp.setDualCalcField('fx',this.value)" /></div>
+        </div>
+      </div>
+      <div class="calc-box">
+        <div class="calc-box-hdr">
+          <span>🇺🇸 美股美元账户（万美元）</span>
+          ${isSplit ? `<button class="chip-btn ${dualCalc.usMode === "overseas3" ? "gold" : ""}" onclick="QTApp.toggleDualUsScope()">${dualCalc.usMode === "overseas3" ? "托管: 纳+金+油" : "托管: 仅纳指"}</button>` : `<span class="mono muted" style="font-size:10px;">自动含金/油</span>`}
+        </div>
+        <div class="calc-grid-2">
+          <div class="calc-field"><label>美股账户总资金 (万$)</label><input type="number" inputmode="decimal" step="0.5" value="${dualCalc.usCap}" oninput="QTApp.setDualCalcField('usCap',this.value)" /></div>
+          <div class="calc-field"><label>现持 QQQ 纳指 (万$)</label><input type="number" inputmode="decimal" step="0.2" value="${dualCalc.usHold}" oninput="QTApp.setDualCalcField('usHold',this.value)" /></div>
+          ${showUs3 ? `
+          <div class="calc-field"><label>现持 GLD 黄金 (万$)</label><input type="number" inputmode="decimal" step="0.2" value="${dualCalc.usGold}" oninput="QTApp.setDualCalcField('usGold',this.value)" /></div>
+          <div class="calc-field"><label>现持 USO 原油 (万$)</label><input type="number" inputmode="decimal" step="0.2" value="${dualCalc.usOil}" oninput="QTApp.setDualCalcField('usOil',this.value)" /></div>
+          ` : `
+          <div class="calc-field"><label>目标 A 股账户占比 (%)</label><input type="number" inputmode="decimal" step="5" value="${dualCalc.targetCnPct}" oninput="QTApp.setDualCalcField('targetCnPct',this.value)" /></div>
+          `}
+        </div>
+      </div>
+      <div id="dualCalcResult">${computeDualCalcResultHtml()}</div>
+    `;
+    openSheet("双账户动态调仓计算器", html);
   }
 
   /* ==================== INTERACTIVE MACRO FACTOR DETAIL SHEET (Touch-Scrubbable!) ==================== */
@@ -1613,8 +2031,9 @@
         </div>
       </div>
       <div style="padding:10px;border-radius:10px;background:var(--surface-2);font-size:11.5px;line-height:1.65;margin-bottom:12px;">
-        <div><b>版本：</b>量化决策终端 Pro v5.6（19年引擎 · 黑金 Grok 版）</div>
+        <div><b>版本：</b>量化决策终端 Pro v5.7（十年国债511260 · 双账户计算器 · 黑金版）</div>
         <div><b>行情截止：</b>A股 ${m.domestic_last || "-"} ｜ 海外 ${m.overseas_last || "-"}</div>
+        <div><b>数据范围：</b>${DATA.assets.CSI300_ETF.dates[0]} ~ ${DATA.assets.CSI300_ETF.dates[DATA.assets.CSI300_ETF.dates.length - 1]} (${DATA.assets.CSI300_ETF.dates.length}交易日)</div>
         <div><b>数据来源：</b>${meta ? `${meta.source} (${meta.syncedAt.slice(0, 16).replace("T", " ")})` : `内置离线包 (${CFG.buildTime || "本地"})`}</div>
         <div><b>关联仓库：</b><span class="mono">${CFG.defaultRepo || "未绑定"}</span></div>
       </div>
@@ -1680,6 +2099,18 @@
       curAsset = k;
       curTool = "crosshair";
       updateDrawHint();
+      if (fsOpen) {
+        if (changed) {
+          const n = DATA.assets[curAsset].dates.length;
+          chartState.market.end = n - 1;
+          chartState.market.start = Math.max(0, n - viewDays);
+          chartState.market.crossIdx = -1;
+          chartState.market.crossLocked = false;
+        }
+        drawFullscreenCharts();
+        if (curTab === "market") renderMarketPage(false);
+        return;
+      }
       this.switchTab("market");
       if (changed) renderMarketPage(true);
     },
@@ -1736,6 +2167,7 @@
       UI[key] = SUB_POOL[idx];
       saveUI();
       drawMarketCharts();
+      if (fsOpen) drawFullscreenCharts();
     },
     switchSeg(seg) {
       curSeg = seg;
@@ -1748,6 +2180,12 @@
       document.getElementById("drawBar").classList.toggle("open", drawBarOpen);
       document.getElementById("btnDrawToggle").classList.toggle("active", drawBarOpen);
       if (!drawBarOpen) this.setTool("crosshair");
+    },
+    toggleAnnoBar() {
+      annoBarOpen = !annoBarOpen;
+      document.getElementById("annoBar").classList.toggle("open", annoBarOpen);
+      const b = document.getElementById("btnAnnoToggle");
+      if (b) b.classList.toggle("on", annoBarOpen);
     },
     setTool(t) {
       curTool = t;
@@ -1788,12 +2226,14 @@
       st.crossLocked = true;
       if (next < st.start) { const sp = st.end - st.start; st.start = next; st.end = next + sp; }
       if (next > st.end) { const sp = st.end - st.start; st.end = next; st.start = Math.max(0, next - sp); }
-      renderMarketPage(false);
+      if (curTab === "market") renderMarketPage(false);
+      if (fsOpen) drawFullscreenCharts();
     },
     clearCross() {
       chartState.market.crossIdx = -1;
       chartState.market.crossLocked = false;
-      renderMarketPage(false);
+      if (curTab === "market") renderMarketPage(false);
+      if (fsOpen) drawFullscreenCharts();
     },
     jumpToLatest() {
       const a = DATA.assets[curAsset];
@@ -1827,12 +2267,35 @@
       savePrefs();
       openStrategySheet();
       renderAll();
+      if (fsOpen) drawFullscreenCharts();
     },
     setPortEngine(ek) {
       getPref("PORTFOLIO").engine = ek;
       savePrefs();
       renderPortfolioPage(false);
       renderHome();
+      if (fsOpen && curAsset === "PORTFOLIO") drawFullscreenCharts();
+    },
+    cyclePortIdle() {
+      const pref = getPref("PORTFOLIO");
+      if (pref.engine === "binary") {
+        showToast("买入持有(B&H)始终满仓，无闲置资金可配国债");
+        return;
+      }
+      const idx = E.PORT_IDLE_ORDER.indexOf(pref.idleMode || "bond100");
+      pref.idleMode = E.PORT_IDLE_ORDER[(idx + 1) % E.PORT_IDLE_ORDER.length];
+      savePrefs();
+      renderAll();
+      if (fsOpen) drawFullscreenCharts();
+      showToast("闲置引擎已切换：" + E.PORT_IDLE_META[pref.idleMode].desc);
+    },
+    setPortIdle(im, keepSheet) {
+      const pref = getPref("PORTFOLIO");
+      pref.idleMode = im;
+      savePrefs();
+      if (keepSheet) openStrategySheet();
+      renderAll();
+      if (fsOpen) drawFullscreenCharts();
     },
     setPortDays(days) {
       portDays = days;
@@ -1843,11 +2306,28 @@
         renderPortfolioPage(false);
       }
     },
+    stepPortCross(delta) {
+      const p = DATA.assets.PORTFOLIO;
+      const st = chartState.port;
+      const n = p.dates.length;
+      const next = Math.max(0, Math.min(n - 1, (st.crossIdx >= 0 ? st.crossIdx : n - 1) + delta));
+      st.crossIdx = next;
+      st.crossLocked = true;
+      if (next < st.start) { const sp = st.end - st.start; st.start = next; st.end = next + sp; }
+      if (next > st.end) { const sp = st.end - st.start; st.end = next; st.start = Math.max(0, next - sp); }
+      drawPortfolioCharts();
+    },
+    clearPortCross() {
+      chartState.port.crossIdx = -1;
+      chartState.port.crossLocked = false;
+      drawPortfolioCharts();
+    },
     togglePortRelPct() {
       UI.portRelPct = !UI.portRelPct;
       saveUI();
       if (curTab === "portfolio") renderPortfolioPage(false);
       if (curTab === "market") renderMarketPage(false);
+      if (fsOpen) drawFullscreenCharts();
     },
     setLiveCapital(val) {
       liveCapitalWan = String(val || "").trim();
@@ -1858,8 +2338,26 @@
       const live = buildPortfolioLiveBlock(p, s, p.dates.length - 1);
       const aEl = document.getElementById("portLiveAllocEl");
       const rEl = document.getElementById("portLiveRebalEl");
-      if (aEl) aEl.innerHTML = live.allocHtml + live.cashHtml;
+      if (aEl) aEl.innerHTML = live.allocHtml + live.bondHtml + live.cashHtml;
       if (rEl) rEl.innerHTML = live.rebalHtml;
+    },
+    openRebalanceCalcSheet,
+    setDualCalcMode(m) {
+      dualCalc.mode = m;
+      saveDualCalc();
+      openRebalanceCalcSheet();
+    },
+    toggleDualUsScope() {
+      dualCalc.usMode = dualCalc.usMode === "overseas3" ? "ndx" : "overseas3";
+      saveDualCalc();
+      openRebalanceCalcSheet();
+    },
+    setDualCalcField(k, v) {
+      const num = parseFloat(v);
+      dualCalc[k] = isFinite(num) ? num : 0;
+      saveDualCalc();
+      const box = document.getElementById("dualCalcResult");
+      if (box) box.innerHTML = computeDualCalcResultHtml();
     },
     setFactorDays(days) {
       facSheet.days = days;
@@ -1878,6 +2376,7 @@
       savePrefs();
       if (keepSheet) openStrategySheet();
       renderAll();
+      if (fsOpen) drawFullscreenCharts();
     },
     openFullscreen() {
       fsOpen = true;
@@ -1888,13 +2387,29 @@
       layoutFullscreen();
       drawFullscreenCharts();
     },
+    openPortfolioFullscreen() {
+      curAsset = "PORTFOLIO";
+      viewDays = portDays;
+      const n = DATA.assets.PORTFOLIO.dates.length;
+      chartState.market.end = n - 1;
+      chartState.market.start = Math.max(0, n - viewDays);
+      chartState.market.crossIdx = chartState.port.crossIdx;
+      chartState.market.crossLocked = chartState.port.crossLocked;
+      this.openFullscreen();
+    },
+    toggleFsSide() {
+      fsSideOpen = !fsSideOpen;
+      layoutFullscreen();
+      drawFullscreenCharts();
+    },
     closeFullscreen() {
       fsOpen = false;
       document.getElementById("fsOverlay").classList.remove("open");
       if (screen.orientation && screen.orientation.unlock) {
         try { screen.orientation.unlock(); } catch {}
       }
-      drawMarketCharts();
+      if (curTab === "portfolio") renderPortfolioPage(false);
+      else drawMarketCharts();
     },
     setFsDays(days) {
       viewDays = days;
@@ -1953,13 +2468,15 @@
       const btn = document.getElementById("btnSync");
       btn.classList.add("syncing");
       try {
-        const res = await S.syncFromRemote(CFG);
+        const res = await S.syncFromRemote(CFG, DATA);
         lastSyncDiag = res.diag || [];
         if (res.ok && res.data) {
           DATA = res.data;
           E.clearCaches();
           renderAll();
           showToast(`同步成功 (${res.label}) · 最新至 ${DATA.meta.overseas_last || DATA.meta.domestic_last}`);
+        } else if (res.staleRemote) {
+          showToast(`已拦截旧版云端覆盖（${res.staleReason}），完整历史已受保护`);
         } else {
           showToast("云端同步暂不可达，请在右上角设置中查看诊断");
         }

@@ -127,12 +127,12 @@ ASSET_GUIDANCE: Dict[str, Dict[str, Any]] = {
         ],
     },
     "PORTFOLIO": {
-        "title": "4大标的跨资产组合总控（零过拟合资金池）实盘注意",
-        "aux_focus": ["4大宏观标的天然低相关", "默认动态活跃风险平价(上限50%) / 稳健纯风险平价", "默认开启渐进建仓 + 防接飞刀"],
+        "title": "4大标的跨资产组合总控（零过拟合资金池 · 闲置十年国债引擎）实盘注意",
+        "aux_focus": ["默认动态活跃风险平价(上限50%) / 稳健纯风险平价", "闲置资金承接 511260 十年国债(≥MA60)", "<5% 调仓缓冲带控换手"],
         "notes": [
-            "A股 510300、纳指 NDX、黄金 GC=F、原油 WTI 四套独立正交模型跨资产低相关，且单标的约一半时间空仓，合并为资金池可在不改任何单标的信号参数的前提下大幅抬升夏普与资金利用率。",
-            "默认「动态活跃风险平价(单标上限50%)」按周频 1/Vol60 自动压低高波原油权重，并在部分标的空仓时将闲置资金向活跃信号倾斜（总仓位≤100%）；偏好极致低波回撤（<7%）可在右上角切至「风险平价(1/Vol60)」。",
-            "默认统一开启「🪜 渐进建仓 + 🛡️ 防接飞刀」（关闭死区防阴跌），点击顶部「💰 1.5%短债吃息」可对比闲置现金停泊货币/短债 ETF（国内 511360/511010、海外 SGOV/BIL 需另计汇率波动）后的真实复合收益。",
+            "A股 510300、纳指 NDX、黄金 GC=F、原油 WTI 四套独立正交模型跨资产低相关，合并为资金池可在不改任何单标的信号的前提下大幅抬升夏普与资金利用率；右侧列表末尾附有「十年国债ETF 511260」趋势参考行，点击可直接查看国债走势与 MA60。",
+            "闲置资金跷跷板引擎（绝不挤占 4 标的进攻仓位）：当 4 标的合计仓位 <100% 时，若周五收盘 511260 ≥ MA60，闲置资金自动切入十年国债 ETF（511260，默认100%或低利率折中50%）；跌破 MA60 自动退回短融/货基（511360，按1.5%年化计）。当前国内 10Y 利率已处历史低位，务必保留 ≥MA60 熔断或选用 50% 折中档控久期风险。",
+            "默认开启「🪜 渐进建仓 + 🛡️ 防接飞刀 + 🧷 <5%调仓缓冲带」（仅对已有持仓过滤 <5% 的周频微调，新开仓与止损/清仓永远立即执行），大幅降低无谓换手；回测对所有交易（含国债ETF）均按保守单边 10bps 扣费（实盘国债 ETF 免印花税且佣金约 2bps，净收益通常略高于回测）。",
         ],
     },
     "US_ROTATION": {
@@ -1490,15 +1490,113 @@ def _build_rotation_asset(
     }
 
 
-def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
+def _apply_rebal_buffer_4(W_risk: pd.DataFrame, buf: float = 0.05) -> pd.DataFrame:
+    """对 4 大风险资产施加无交易缓冲带（严格因果）：
+    - 建仓（0% -> >0%）与清仓/止损（>0% -> 0%）永远立即执行；
+    - 持续持仓期若单标权重周频变动幅度 < buf(5%) 则维持原仓位不动，大幅削减无谓换手与镜像债市调仓；
+    - 若总仓位因保留旧权重而超过 100%，按比例等比归一至 100%。
+    """
+    if buf <= 0.0:
+        return W_risk
+    arr = W_risk.to_numpy(dtype=float)
+    n, m = arr.shape
+    out = np.zeros_like(arr)
+    prev = np.zeros(m, dtype=float)
+    for i in range(n):
+        cur = arr[i]
+        nxt = np.zeros(m, dtype=float)
+        for j in range(m):
+            if cur[j] <= 1e-9 or prev[j] <= 1e-9:
+                nxt[j] = cur[j]
+            elif abs(cur[j] - prev[j]) < buf:
+                nxt[j] = prev[j]
+            else:
+                nxt[j] = cur[j]
+        s_tot = float(nxt.sum())
+        if s_tot > 1.0 + 1e-9:
+            nxt = nxt / s_tot
+        out[i] = nxt
+        prev = nxt
+    return pd.DataFrame(out, index=W_risk.index, columns=W_risk.columns)
+
+
+def _build_cn10y_bond_series(dom_raw: pd.DataFrame | None, idx: pd.DatetimeIndex, wk_s: pd.Series) -> Dict[str, Any]:
+    """构建严格无未来函数的 19 年十年国债 ETF 全收益与 MA60 趋势序列：
+    - 2017-08-24 起：100% 使用实盘可交易的国泰十年国债 ETF (511260) 前复权收盘价；
+    - 2017-08-24 之前：使用中债登 CN10Y 收益率按修正久期 7.5 合成全收益（扣除 0.20%/年管理托管费），
+      按上市首日比值无缝锚定，并对 2017-08-24 前的 MA60 信号额外施加 T-1 滞后（因中债收益率盘后公布）。
+    """
+    cn10y_raw = dom_raw["CN10Y"].dropna().sort_index() if (dom_raw is not None and "CN10Y" in dom_raw.columns) else pd.Series(dtype=float)
+    etf_raw = dom_raw["ETF511260_CLOSE"].dropna().sort_index() if (dom_raw is not None and "ETF511260_CLOSE" in dom_raw.columns) else pd.Series(dtype=float)
+
+    if cn10y_raw.empty and etf_raw.empty:
+        zeros = pd.Series(0.0, index=idx)
+        return {
+            "bond_r": zeros,
+            "bond_px": pd.Series(100.0, index=idx),
+            "bond_ma60": pd.Series(100.0, index=idx),
+            "bond_bull_wk": pd.Series(False, index=idx),
+            "cn10y": pd.Series(np.nan, index=idx),
+            "splice_date": None,
+        }
+
+    syn_px = pd.Series(dtype=float)
+    if not cn10y_raw.empty:
+        y_dec = cn10y_raw / 100.0
+        dy = y_dec.diff().fillna(0.0)
+        syn_r = ((y_dec.shift(1).fillna(y_dec.iloc[0]) - 0.0020) / 252.0 - 7.5 * dy).clip(-0.05, 0.05)
+        syn_px = pd.Series(np.cumprod(1.0 + syn_r.to_numpy(dtype=float)) * 100.0, index=cn10y_raw.index)
+
+    if not etf_raw.empty and not syn_px.empty:
+        splice_dt = etf_raw.index[0]
+        syn_pre_anchor = syn_px.loc[:splice_dt]
+        anchor_syn = float(syn_pre_anchor.iloc[-1]) if not syn_pre_anchor.empty else float(syn_px.iloc[0])
+        scale_f = float(etf_raw.iloc[0]) / max(anchor_syn, 1e-9)
+        bond_px_cn = pd.concat([syn_px.loc[syn_px.index < splice_dt] * scale_f, etf_raw]).sort_index()
+        bond_px_cn = bond_px_cn[~bond_px_cn.index.duplicated(keep="last")]
+    elif not etf_raw.empty:
+        splice_dt = etf_raw.index[0]
+        bond_px_cn = etf_raw.copy()
+    else:
+        splice_dt = pd.Timestamp("2099-12-31")
+        bond_px_cn = syn_px.copy()
+
+    bond_r_cn = bond_px_cn.pct_change().fillna(0.0)
+    bond_ma60_cn = bond_px_cn.rolling(60, min_periods=20).mean()
+    above60_raw = bond_px_cn >= bond_ma60_cn
+    bond_bull_cn = above60_raw.copy()
+    pre_mask = bond_bull_cn.index < splice_dt
+    if pre_mask.any():
+        bond_bull_cn.loc[pre_mask] = above60_raw.shift(1).loc[pre_mask].fillna(False)
+
+    bond_r = bond_r_cn.reindex(idx).fillna(0.0)
+    bond_px = bond_px_cn.reindex(idx, method="ffill")
+    bond_ma60 = bond_ma60_cn.reindex(idx, method="ffill")
+    bond_bull_wk = bond_bull_cn.reindex(idx, method="ffill").fillna(False).where(wk_s).ffill().fillna(False)
+    cn10y_aligned = cn10y_raw.reindex(idx, method="ffill") if not cn10y_raw.empty else pd.Series(np.nan, index=idx)
+
+    return {
+        "bond_r": bond_r,
+        "bond_px": bond_px,
+        "bond_ma60": bond_ma60,
+        "bond_bull_wk": bond_bull_wk,
+        "cn10y": cn10y_aligned,
+        "splice_date": splice_dt.date().isoformat() if splice_dt.year < 2099 else None,
+    }
+
+
+def _build_portfolio_asset(assets: Dict[str, Any], dom_raw: pd.DataFrame | None = None) -> Dict[str, Any] | None:
     """v5.4 4大宏观标的跨资产组合总控（零参数过拟合，严格 T+1、扣单边 10bps）：
     - smart:     动态活跃等权 (单标上限 50%，空仓资金自动向活跃标的倾斜)
-    - vote23:    稳健等权 4 标的 (各 25%，低回撤高夏普)
+    - vote23:    稳健等权 4 标的 (各 25%，低回撤最低换手)
     - consensus: 风险平价 4 标的 (按 1/Vol60 周频分配风险预算)
-    - rank756:   动态活跃风险平价 (按 1/Vol60 向活跃标的倾斜，单标上限 50%)
+    - rank756:   动态活跃风险平价 (按 1/Vol60 向活跃标的倾斜，单标上限 50%，推荐默认)
     - soft:      动态活跃等权 (单标上限 40%，攻守均衡)
     - binary:    4标的等权买入持有对照 (始终各 25%)
-    每个引擎均内置 0% 闲置现金收益（主视图）与 +1.5% 闲置短债/货币收益（_vt 视图），并完整支持 渐进×飞刀×死区防阴跌 8 种组合。
+    每个主动引擎均完整支持：
+    - 4 种闲置资金承接模式：0%现金 / +1.5%短债(_vt) / 50%十年国债≥MA60(_b50) / 100%十年国债≥MA60(_b100)；
+    - <5% 无交易调仓缓冲带（_buf，仅过滤持续持仓微调，建仓与清仓永远立即执行）；
+    - 渐进×飞刀×死区防阴跌 8 种底层风控组合。
     """
     core_keys = ["CSI300_ETF", "NDX", "GOLD", "OIL"]
     if not all(k in assets for k in core_keys):
@@ -1536,6 +1634,14 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
     SC = pd.DataFrame({k: sc_map[k].reindex(idx).ffill() for k in core_keys}, index=idx)
     V = pd.DataFrame({k: v_map[k].reindex(idx).ffill().fillna(0.20) for k in core_keys}, index=idx).clip(lower=0.10)
     PX_NORM = pd.DataFrame({k: (px_map[k].reindex(idx).ffill() / float(px_map[k].dropna().iloc[0])) * 100.0 for k in core_keys}, index=idx)
+
+    bond_info = _build_cn10y_bond_series(dom_raw, idx, wk_s)
+    bond_r: pd.Series = bond_info["bond_r"]
+    bond_px: pd.Series = bond_info["bond_px"]
+    bond_ma60: pd.Series = bond_info["bond_ma60"]
+    bond_bull_wk: pd.Series = bond_info["bond_bull_wk"]
+    bond_cn10y: pd.Series = bond_info["cn10y"]
+    bond_bull_f = bond_bull_wk.astype(float)
 
     inv_v = 1.0 / V
     rp_budget = inv_v.div(inv_v.sum(axis=1), axis=0)
@@ -1577,24 +1683,29 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
         # binary: 4-asset EW Buy & Hold
         return pd.DataFrame(0.25, index=idx, columns=core_keys)
 
-    def _bt_port(W: pd.DataFrame, cash_apr: float) -> Tuple[pd.Series, Dict[str, Dict[str, float]]]:
+    def _bt_port(W: pd.DataFrame, cash_apr: float, bond_ratio: float = 0.0) -> Tuple[pd.Series, Dict[str, Dict[str, float]]]:
         eff_w = W.shift(1).fillna(0.0)
-        turnover = eff_w.diff().abs().fillna(0.0).sum(axis=1)
-        idle = (1.0 - eff_w.sum(axis=1)).clip(lower=0.0)
-        port_r = (eff_w * R).sum(axis=1) + idle * (cash_apr / 252.0) - turnover * 0.001
+        idle_sig = (1.0 - W.sum(axis=1)).clip(lower=0.0)
+        if bond_ratio > 0.0:
+            w_bond = idle_sig * bond_ratio * bond_bull_f
+            eff_b = w_bond.shift(1).fillna(0.0)
+            to_b = eff_b.diff().abs().fillna(0.0)
+        else:
+            eff_b = pd.Series(0.0, index=idx)
+            to_b = pd.Series(0.0, index=idx)
+        turnover = eff_w.diff().abs().fillna(0.0).sum(axis=1) + to_b
+        cash_rem = (1.0 - eff_w.sum(axis=1) - eff_b).clip(lower=0.0)
+        port_r = (eff_w * R).sum(axis=1) + eff_b * bond_r + cash_rem * (cash_apr / 252.0) - turnover * 0.001
         nav_s = pd.Series(np.cumprod(1.0 + port_r.to_numpy(dtype=float)), index=idx)
 
         def _st(s_d: str, e_d: str) -> Dict[str, float]:
             sr = port_r.loc[s_d:e_d]
             br = bench_r.loc[s_d:e_d]
-            tw = eff_w.loc[s_d:e_d].sum(axis=1)
             to = turnover.loc[s_d:e_d]
             if len(sr) < 20:
                 return dict(trades=0, win_rate=0.0, pl=0.0, cagr=0.0, bh_cagr=0.0, sharpe=0.0, mdd=0.0, bh_mdd=0.0, ann_turn=0.0)
             sr_arr = sr.to_numpy(dtype=float)
             br_arr = br.to_numpy(dtype=float)
-            ws_arr = tw.to_numpy(dtype=float)
-            # Monthly win-rate & P/L for portfolio (more meaningful than continuous invested waves)
             m_ret = (1.0 + sr).resample("ME").prod() - 1.0
             m_arr = m_ret.to_numpy(dtype=float)
             wr = float((m_arr > 0).mean() * 100.0) if len(m_arr) else 0.0
@@ -1657,19 +1768,43 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
         sufs = ["", "_ma20", "_st", "_ma20_st", "_dz", "_ma20_dz", "_st_dz", "_ma20_st_dz"] if ekey != "binary" else ["", "_ma20"]
         for suf in sufs:
             W = _alloc_weights(ekey, P_cache[suf])
-            nav0, bt0 = _bt_port(W, 0.0)
-            nav3, bt3 = _bt_port(W, 0.015)
+            nav0, bt0 = _bt_port(W, 0.0, 0.0)
+            nav_sh, bt_sh = _bt_port(W, 0.015, 0.0)
             tot_pos = _clean_list(W.sum(axis=1) * 100.0, 0)
             eobj[f"pos{suf}"] = tot_pos
-            eobj[f"pos_vt{suf}"] = tot_pos
             eobj[f"nav{suf}"] = _clean_list(nav0, 3)
-            eobj[f"nav_vt{suf}"] = _clean_list(nav3, 3)
+            eobj[f"nav_vt{suf}"] = _clean_list(nav_sh, 3)
             eobj[f"holdings{suf}"] = _encode_holdings_daily(W, col_to_idx)
             eobj[f"backtest{suf}"] = bt0
-            eobj[f"backtest_vt{suf}"] = bt3
-            if ekey == "rank756" and suf == "_ma20_st":
-                default_w = W
-                default_nav = nav0
+            eobj[f"backtest_vt{suf}"] = bt_sh
+
+            if ekey != "binary":
+                nav_b50, bt_b50 = _bt_port(W, 0.015, 0.50)
+                nav_b100, bt_b100 = _bt_port(W, 0.015, 1.00)
+                eobj[f"nav_b50{suf}"] = _clean_list(nav_b50, 3)
+                eobj[f"nav_b100{suf}"] = _clean_list(nav_b100, 3)
+                eobj[f"backtest_b50{suf}"] = bt_b50
+                eobj[f"backtest_b100{suf}"] = bt_b100
+
+                W_buf = _apply_rebal_buffer_4(W, 0.05)
+                nav0_b, bt0_b = _bt_port(W_buf, 0.0, 0.0)
+                nav_sh_b, bt_sh_b = _bt_port(W_buf, 0.015, 0.0)
+                nav_b50_b, bt_b50_b = _bt_port(W_buf, 0.015, 0.50)
+                nav_b100_b, bt_b100_b = _bt_port(W_buf, 0.015, 1.00)
+                eobj[f"pos_buf{suf}"] = _clean_list(W_buf.sum(axis=1) * 100.0, 0)
+                eobj[f"holdings_buf{suf}"] = _encode_holdings_daily(W_buf, col_to_idx)
+                eobj[f"nav_buf{suf}"] = _clean_list(nav0_b, 3)
+                eobj[f"nav_vt_buf{suf}"] = _clean_list(nav_sh_b, 3)
+                eobj[f"nav_b50_buf{suf}"] = _clean_list(nav_b50_b, 3)
+                eobj[f"nav_b100_buf{suf}"] = _clean_list(nav_b100_b, 3)
+                eobj[f"backtest_buf{suf}"] = bt0_b
+                eobj[f"backtest_vt_buf{suf}"] = bt_sh_b
+                eobj[f"backtest_b50_buf{suf}"] = bt_b50_b
+                eobj[f"backtest_b100_buf{suf}"] = bt_b100_b
+
+                if ekey == "rank756" and suf == "_ma20_st":
+                    default_w = W_buf
+                    default_nav = nav_b100_b
         engines[ekey] = eobj
 
     assert default_w is not None and default_nav is not None
@@ -1714,15 +1849,57 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
             "latest_weight": int(round(lat_w)),
         })
 
+    # 第 5 行辅助参考：十年国债 ETF (511260) 闲置资金承接趋势锚（严格 aux_only=True，不计入4标的均分）
+    b_dev_ma60 = ((bond_px / bond_ma60 - 1.0) * 100.0).replace([np.inf, -np.inf], np.nan)
+    b_lat_px = float(bond_px.dropna().iloc[-1]) if bond_px.notna().any() else 100.0
+    b_lat_ma60 = float(bond_ma60.dropna().iloc[-1]) if bond_ma60.notna().any() else 100.0
+    b_lat_y = float(bond_cn10y.dropna().iloc[-1]) if bond_cn10y.notna().any() else 1.7
+    b_lat_bull = bool(bond_bull_wk.iloc[-1])
+    b_chg20 = float((bond_px.iloc[-1] / bond_px.iloc[-21] - 1.0) * 100.0) if len(bond_px) > 21 and pd.notna(bond_px.iloc[-1]) and pd.notna(bond_px.iloc[-21]) and bond_px.iloc[-21] > 0 else 0.0
+    obs_list.append({
+        "id": "CN10B_REF",
+        "name": "十年国债ETF [511260] (闲置承接)",
+        "short": "十年债511260",
+        "etf": "511260",
+        "idx_code": "511260.SS",
+        "source": "国内",
+        "unit": "%",
+        "desc": (
+            f"【闲置资金跷跷板引擎】国泰上证10年期国债ETF（511260，2017-08前由中债10Y全收益净费拼接）。"
+            f"现价 {b_lat_px:.3f} vs MA60 {b_lat_ma60:.3f}（{'🟢 站上MA60·闲置承接开启' if b_lat_bull else '🟡 跌破MA60·退回511360短债'}），"
+            f"当前10Y国债到期收益率约 {b_lat_y:.2f}%。绝不挤占 4 标的进攻仓位，仅承接空仓闲置资金。"
+        ),
+        "threshold_text": f"≥MA60 · 10Y={b_lat_y:.2f}%",
+        "driver_txt": f"现价 {b_lat_px:.2f} / MA60 {b_lat_ma60:.2f} · 10Y={b_lat_y:.2f}%",
+        "threshold_num": 0.0,
+        "pass_dir": "gt",
+        "aux_only": True,
+        "latest": round(float(b_dev_ma60.iloc[-1]) if pd.notna(b_dev_ma60.iloc[-1]) else 0.0, 2),
+        "chg20": round(b_chg20, 2),
+        "ok": b_lat_bull,
+        "ok_series": [1 if v else 0 for v in bond_bull_wk.to_numpy()],
+        "soft_series": [100 if v else 0 for v in bond_bull_wk.to_numpy()],
+        "rank_series": [100 if v else 0 for v in bond_bull_wk.to_numpy()],
+        "rank756_series": [100 if v else 0 for v in bond_bull_wk.to_numpy()],
+        "weight_series": [0] * len(idx),
+        "px_series": _clean_list((bond_px / float(bond_px.dropna().iloc[0])) * 100.0, 1) if bond_px.notna().any() else [100.0] * len(idx),
+        "series": _clean_list(b_dev_ma60, 2),
+        "latest_comp": 100 if b_lat_bull else 0,
+        "latest_macro": 100 if b_lat_bull else 0,
+        "latest_rs_rank": 100 if b_lat_bull else 0,
+        "latest_weight": 0,
+    })
+
     nav_vol20 = default_nav.pct_change().rolling(20, min_periods=10).std() * np.sqrt(252)
     nav_rsi = calc_rsi(default_nav, 14)
     nav_bias = (default_nav / default_nav.rolling(20, min_periods=10).mean() - 1.0) * 100.0
-    latest_h = _decode_holdings_str(engines["rank756"]["holdings_ma20_st"][-1], sec_shorts)
+    latest_h = _decode_holdings_str(engines["rank756"]["holdings_buf_ma20_st"][-1], sec_shorts)
     idle_now = max(0, 100 - int(round(float(default_w.iloc[-1].sum() * 100.0))))
+    idle_dest_now = f"十年债511260 {idle_now}%" if (b_lat_bull and idle_now > 0) else f"短债511360 {idle_now}%"
 
     return {
-        "code": "MACRO-4",
-        "name": "4大标的跨资产组合总控 (A股·纳指·黄金·原油)",
+        "code": "MACRO-4+BOND",
+        "name": "4大标的跨资产组合总控 (A股·纳指·黄金·原油 + 闲置十年国债)",
         "short_name": "🌐 组合总控",
         "is_rotation": True,
         "is_portfolio": True,
@@ -1732,8 +1909,8 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
         "ma20": _clean_list(default_nav.rolling(20, min_periods=10).mean(), 3),
         "ma60": _clean_list(default_nav.rolling(60, min_periods=20).mean(), 3),
         "score": engines["rank756"]["score"],
-        "pos": engines["rank756"]["pos_ma20_st"],
-        "pos_vt": engines["rank756"]["pos_vt_ma20_st"],
+        "pos": engines["rank756"]["pos_buf_ma20_st"],
+        "pos_vt": engines["rank756"]["pos_buf_ma20_st"],
         "rsi14": _clean_list(nav_rsi, 1),
         "bias20": _clean_list(nav_bias, 2),
         "guidance": ASSET_GUIDANCE["PORTFOLIO"],
@@ -1748,9 +1925,16 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
             "broad_valve_pos_st": engines["rank756"]["pos_st"],
             "broad_valve_pos_ma20_st": engines["rank756"]["pos_ma20_st"],
             "broad_valve_score": engines["rank756"]["score"],
+            "bond_bull": [1 if v else 0 for v in bond_bull_wk.to_numpy()],
+            "bond_px": _clean_list(bond_px, 3),
+            "bond_ma60": _clean_list(bond_ma60, 3),
+            "bond_cn10y": _clean_list(bond_cn10y, 2),
+            "bond_etf": "511260",
+            "short_etf": "511360",
+            "bond_splice_date": bond_info["splice_date"],
             "top_k": 4,
             "rank_buf": 0,
-            "rebal_rule": "严格同步 4 大宏观标的信号 · 闲置现金停泊短债/货币ETF",
+            "rebal_rule": "严格同步 4 大宏观标的信号 · 闲置资金按 ≥MA60 切换 511260 十年国债 / 511360 短融",
         },
         "latest": {
             "date": last_dt,
@@ -1766,11 +1950,11 @@ def _build_portfolio_asset(assets: Dict[str, Any]) -> Dict[str, Any] | None:
             "vol20": round(float(nav_vol20.iloc[-1] * 100.0), 1) if pd.notna(nav_vol20.iloc[-1]) else 0.0,
             "euphoria_tripped": False,
             "is_midweek": bool(idx[-1].weekday() < 4),
-            "fuse_note": f"当前配比: {latest_h} | 闲置短债/现金: {idle_now}%",
+            "fuse_note": f"当前配比: {latest_h} | 闲置承接: {idle_dest_now}",
         },
         "observables": obs_list,
         "engines": engines,
-        "backtest": engines["rank756"]["backtest_ma20_st"],
+        "backtest": engines["rank756"]["backtest_b100_buf_ma20_st"],
     }
 
 
@@ -1884,13 +2068,31 @@ def _attach_freshness_metadata(
                     issues.append(f"{p_lbl}({p_dt.strftime('%m-%d')})")
 
         if akey == "PORTFOLIO":
-            asset["fresh_summary"] = {"total": len(asset.get("observables", [])), "fresh": len(asset.get("observables", [])), "warn": 0, "stale": 0, "issues": []}
+            b_dt = _last_dt(dom_raw, "ETF511260_CLOSE")
+            dom_ref = _last_dt(dom_raw, "HS300_CLOSE")
+            b_str = b_dt.strftime("%Y-%m-%d") if b_dt is not None else ref_str
+            b_lag = max(0, int((dom_ref - b_dt).days)) if (b_dt is not None and dom_ref is not None) else 0
+            b_fresh = "fresh" if b_lag <= 4 else ("warn" if b_lag <= 7 else "stale")
+            asset["fresh_summary"] = {
+                "total": len(asset.get("observables", [])),
+                "fresh": len(asset.get("observables", [])) - (0 if b_fresh == "fresh" else 1),
+                "warn": 1 if b_fresh == "warn" else 0,
+                "stale": 1 if b_fresh == "stale" else 0,
+                "issues": [] if b_fresh == "fresh" else [f"511260({b_str})"],
+            }
             for o in asset.get("observables", []):
-                o["data_date"] = ref_str
-                o["data_freq"] = "日"
-                o["fresh"] = "fresh"
-                o["fresh_lag"] = 0
-                o["fresh_note"] = f"联动4大底层标的实时同步至 {ref_str}"
+                if o.get("id") == "CN10B_REF":
+                    o["data_date"] = b_str
+                    o["data_freq"] = "日"
+                    o["fresh"] = b_fresh
+                    o["fresh_lag"] = b_lag
+                    o["fresh_note"] = f"十年国债ETF 511260 实盘前复权净值同步至 {b_str}"
+                else:
+                    o["data_date"] = ref_str
+                    o["data_freq"] = "日"
+                    o["fresh"] = "fresh"
+                    o["fresh_lag"] = 0
+                    o["fresh_note"] = f"联动4大底层标的实时同步至 {ref_str}"
             continue
 
         # 额外体检美股轮动关键宏观驱动列 T10Y2Y（防止 FRED 漏更新被行业价格掩盖）
@@ -2502,17 +2704,27 @@ def compute_dashboard_payload(data_dir: Path) -> Dict[str, Any]:
     sofr_alarm = bool(sofr_latest > 10.0)
     ccc_alarm = bool(ccc_latest > 2.0) if len(ccc_valid) else bool(len(hyg_valid) and float(hyg_valid.iloc[-1]) < -5.0)
 
-    port_asset = _build_portfolio_asset(assets)
+    port_asset = _build_portfolio_asset(assets, dom_raw=dom_raw)
     if port_asset is not None:
         assets["PORTFOLIO"] = port_asset
 
     fresh_global = _attach_freshness_metadata(assets, dom_raw, ovs_raw, sec_raw)
 
+    fx_usdcnh = None
+    if "USDCNH" in ovs.columns and ovs["USDCNH"].notna().any():
+        fx_usdcnh = round(float(ovs["USDCNH"].dropna().iloc[-1]), 4)
+    etf511260_px = None
+    if not dom_raw.empty and "ETF511260_CLOSE" in dom_raw.columns and dom_raw["ETF511260_CLOSE"].notna().any():
+        etf511260_px = round(float(dom_raw["ETF511260_CLOSE"].dropna().iloc[-1]), 3)
+
     return {
         "meta": {
-            "version": "v5.4",
+            "version": "v5.7",
+            "schema_ver": 57,
             "domestic_last": dom_last,
             "overseas_last": ovs_last,
+            "fx_usdcnh": fx_usdcnh,
+            "etf511260_px": etf511260_px,
             "fresh_summary": fresh_global,
             "alerts": {
                 "sofr_iorb_bp": round(sofr_latest, 1),

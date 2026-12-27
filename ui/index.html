@@ -535,6 +535,7 @@
     <button class="ma20-btn term-tip" id="btnStagedEntry" data-term="staged_entry" onclick="toggleStagedEntry()">🪜 渐进建仓</button>
     <button class="ma20-btn term-tip" id="btnDeadzoneGuard" data-term="deadzone_guard" onclick="toggleDeadzoneGuard()">🧱 死区防阴跌</button>
     <button class="ma20-btn vt-btn term-tip" id="btnVolMode" data-term="vol_mode" onclick="toggleVolMode()">📐 主仓位</button>
+    <button class="ma20-btn term-tip" id="btnPortBuf" data-term="port_buf" onclick="togglePortBuf()" style="display:none;">🧷 &lt;5%缓冲带:开</button>
 
     <div class="dropdown-wrap" id="proxyDropWrap">
       <button class="btn btn-proxy" id="btnProxyPop" onclick="toggleProxyPop(event)" title="配置国外数据更新代理（国内更新强制直连）">⚙️ 代理</button>
@@ -743,12 +744,12 @@
 <script>
 const ASSET_ORDER = ["CSI300_ETF", "NDX", "GOLD", "OIL", "PORTFOLIO", "CN_ROTATION", "US_ROTATION"];
 const PORT_ENG_META = {
-  smart:     { short: "🚀 动态活跃等权(50%上限)", name: "🚀 动态活跃等权（单标上限50% · 进取）", sub: "空仓资金向活跃标的倾斜 · OOS 13.7%(+1.5%短债14.4%) · 回撤-16.5%" },
-  vote23:    { short: "🛡️ 稳健等权(各25%)",       name: "🛡️ 稳健等权 4 标的（各25% · 最低换手）", sub: "OOS 10.1%(+1.5%短债11.1%) · 夏普1.45 · 回撤-10.0%" },
-  consensus: { short: "⚖️ 风险平价(1/Vol60)",     name: "⚖️ 风险平价 4 标的（按波动率倒数 · 极低回撤）", sub: "降低原油高波占比 · OOS 10.5%(+1.5%短债11.5%) · 夏普1.65 · 回撤-7.0%" },
-  rank756:   { short: "⚡ 动态活跃风险平价(默认)",  name: "⚡ 动态活跃风险平价（单标上限50% · 推荐默认）", sub: "波动均衡+活跃倾斜 · OOS 13.9%(+1.5%短债14.6%) · 夏普1.42 · 回撤-10.7%" },
-  soft:      { short: "🎯 均衡活跃等权(40%上限)",  name: "🎯 均衡活跃等权（单标上限40%）",        sub: "攻守均衡折中档 · OOS 13.2%(+1.5%短债13.9%)" },
-  binary:    { short: "📊 4标的买入持有对照",       name: "📊 4标的等权买入持有（对照基准）",       sub: "始终各持 25% 不择时 · 用于检验宏观择时超额" },
+  smart:     { short: "🚀 动态活跃等权(50%上限)", name: "🚀 动态活跃等权（单标上限50% · 进取）", sub: "19年+17.7%(配十年债) · 夏普1.39 · 回撤-16.5% · 累计24.0倍" },
+  vote23:    { short: "🛡️ 稳健等权(各25%)",       name: "🛡️ 稳健等权 4 标的（各25% · 最省心）", sub: "4口袋完全独立 · 19年+13.2%(配十年债) · 夏普1.64 · 回撤-9.8%" },
+  consensus: { short: "⚖️ 风险平价(1/Vol60)",     name: "⚖️ 风险平价 4 标的（1/Vol60 · 最高夏普）", sub: "极低回撤压舱石 · 19年+12.4%(配十年债) · 夏普1.71 · 回撤-6.8%" },
+  rank756:   { short: "⚡ 动态活跃风险平价(默认)",  name: "⚡ 动态活跃风险平价（上限50% · 推荐默认）", sub: "综合甜区主力 · 19年+16.1%(配十年债) · 夏普1.49 · 回撤-10.9%" },
+  soft:      { short: "🎯 均衡活跃等权(40%上限)",  name: "🎯 均衡活跃等权（单标上限40%）",        sub: "攻守折中档 · 19年+16.5%(配十年债) · 夏普1.45 · 回撤-15.6%" },
+  binary:    { short: "📊 4标的买入持有对照",       name: "📊 4标的等权买入持有（对照基准）",       sub: "始终各持 25% 不择时 · 19年+8.3% · 夏普0.56 · 回撤-45.2%" },
 };
 const ENG_NAMES = {
   smart: "✨ v5.4 统一3档",
@@ -1057,6 +1058,16 @@ function getBroadValvePos(a, idx) {
 
 let rightBottomTab = localStorage.getItem("qt_rb_tab_v51") || localStorage.getItem("qt_rb_tab_v50") || "radar";
 let useVolTarget = localStorage.getItem("qt_vol_mode_v51") === "1";
+const PORT_IDLE_ORDER = ["bond100", "bond50", "short", "cash0"];
+const PORT_IDLE_META = {
+  bond100: { btn: "🏦 闲置:100%十年债", tag: "100%十年债(≥MA60)", ratio: 1.0, shortApr: 1.5, toast: "已切换至「闲置100%→十年国债511260(≥MA60)，跌破退回1.5%短债」（推荐默认）" },
+  bond50:  { btn: "🏦 闲置:50%十年债",  tag: "50%十年债+50%短债", ratio: 0.5, shortApr: 1.5, toast: "已切换至「闲置50%→十年国债511260(≥MA60) + 50%短债511360」（低利率稳健折中）" },
+  short:   { btn: "💰 闲置:1.5%短债",   tag: "+1.5%短债",         ratio: 0.0, shortApr: 1.5, toast: "已切换至「闲置100%→1.5%短债/货基 511360」对照视图" },
+  cash0:   { btn: "💰 闲置:0%现金",     tag: "0%现金对照",        ratio: 0.0, shortApr: 0.0, toast: "已切换至「闲置0%现金（纯风险资产收益）」保守对照视图" },
+};
+let portIdleMode = localStorage.getItem("qt_port_idle_v56") || "bond100";
+if (!PORT_IDLE_META[portIdleMode]) portIdleMode = "bond100";
+let portRebalBuf = localStorage.getItem("qt_port_buf_v56") !== "0";
 let rangeCardPos = null; // { left, top } once dragged by user
 let curObsIdx = 0;
 let viewStart = 0, viewEnd = 0;
@@ -1253,18 +1264,52 @@ function syncMa20Button() {
 
 function syncVolModeButton() {
   const btn = document.getElementById("btnVolMode");
-  if (!btn) return;
-  const isPort = Boolean(DATA && DATA.assets && DATA.assets[curAsset] && DATA.assets[curAsset].is_portfolio);
-  btn.classList.toggle("active", useVolTarget);
-  btn.dataset.term = isPort ? "cash_yield" : "vol_mode";
-  if (isPort) {
-    btn.innerHTML = useVolTarget ? "💰 1.5%短债吃息:开" : "💰 闲置现金:0%";
-  } else {
-    btn.innerHTML = useVolTarget ? "📐 15%波控:开" : "📐 视图:主仓位";
+  const bufBtn = document.getElementById("btnPortBuf");
+  const curA = DATA && DATA.assets && DATA.assets[curAsset];
+  const isPort = Boolean(curA && curA.is_portfolio);
+  if (btn) {
+    btn.dataset.term = isPort ? "cash_yield" : "vol_mode";
+    if (isPort) {
+      const m = PORT_IDLE_META[portIdleMode] || PORT_IDLE_META.bond100;
+      const isActive = curEngine !== "binary" && portIdleMode !== "cash0";
+      btn.classList.toggle("active", isActive);
+      btn.style.opacity = curEngine === "binary" ? "0.52" : "1";
+      btn.innerHTML = curEngine === "binary" ? "💰 B&H无闲置" : m.btn;
+    } else {
+      btn.classList.toggle("active", useVolTarget);
+      btn.style.opacity = "1";
+      btn.innerHTML = useVolTarget ? "📐 15%波控:开" : "📐 视图:主仓位";
+    }
+  }
+  if (bufBtn) {
+    bufBtn.style.display = isPort ? "" : "none";
+    const sup = isPort && curEngine !== "binary";
+    bufBtn.classList.toggle("on", sup && portRebalBuf);
+    bufBtn.style.opacity = sup ? "1" : "0.52";
+    bufBtn.textContent = !sup ? "🧷 缓冲带(B&H无)" : (portRebalBuf ? "🧷 <5%缓冲带:开" : "🧷 <5%缓冲带:关");
   }
 }
 
 function toggleVolMode() {
+  const curA = DATA && DATA.assets && DATA.assets[curAsset];
+  const isPort = Boolean(curA && curA.is_portfolio);
+  if (isPort) {
+    if (curEngine === "binary") {
+      showToast("4标的买入持有(B&H)始终 100% 满仓，无闲置资金可配置国债。", [], false);
+      return;
+    }
+    const i = PORT_IDLE_ORDER.indexOf(portIdleMode);
+    portIdleMode = PORT_IDLE_ORDER[(i + 1) % PORT_IDLE_ORDER.length];
+    try { localStorage.setItem("qt_port_idle_v56", portIdleMode); } catch {}
+    syncVolModeButton();
+    renderTabs();
+    renderQuoteBar();
+    renderObsTable();
+    renderBacktest();
+    drawAll();
+    showToast(PORT_IDLE_META[portIdleMode].toast);
+    return;
+  }
   useVolTarget = !useVolTarget;
   try { localStorage.setItem("qt_vol_mode_v51", useVolTarget ? "1" : "0"); } catch {}
   syncVolModeButton();
@@ -1274,6 +1319,22 @@ function toggleVolMode() {
   renderBacktest();
   drawAll();
   showToast(useVolTarget ? "已切换至「周频 15% 波动率控仓」视图与回测" : "已切回「标准主仓位 (0/40/100%)」视图与回测");
+}
+
+function togglePortBuf() {
+  if (curEngine === "binary") {
+    showToast("4标的买入持有(B&H)无调仓，无需缓冲带。", [], false);
+    return;
+  }
+  portRebalBuf = !portRebalBuf;
+  try { localStorage.setItem("qt_port_buf_v56", portRebalBuf ? "1" : "0"); } catch {}
+  syncVolModeButton();
+  renderTabs();
+  renderQuoteBar();
+  renderObsTable();
+  renderBacktest();
+  drawAll();
+  showToast(portRebalBuf ? "已开启「<5% 调仓缓冲带」：已有持仓单周微调<5%不动，大幅减换手（建仓/清仓仍立即执行）" : "已关闭「<5% 调仓缓冲带」：恢复逐周精确按目标权重调仓");
 }
 
 // ==================== Layout Persistence & Reset ====================
@@ -1534,6 +1595,41 @@ function engObjByKey(a, key, assetKey = curAsset) {
 
   const lblTag = (useStaged ? " · 渐进" : "") + (useGate ? " +MA20" : "") + (useDz ? " · 防阴跌" : "");
   const baseLabel = raw.label + lblTag;
+
+  if (a.is_portfolio) {
+    const isBH = key === "binary";
+    const useBuf = !isBH && portRebalBuf && Array.isArray(raw["pos_buf" + suf]);
+    const bufTag = useBuf ? "_buf" : "";
+    const imKey = isBH ? "cash0" : portIdleMode;
+    const imMap = { cash0: "", short: "_vt", bond50: "_b50", bond100: "_b100" };
+    const imSuf = imMap[imKey] ?? "";
+    const navKey = "nav" + imSuf + bufTag + suf;
+    const btKey = "backtest" + imSuf + bufTag + suf;
+    const posArr = raw["pos" + bufTag + suf] || raw["pos" + suf] || raw.pos;
+    const holdArr = raw["holdings" + bufTag + suf] || raw["holdings" + suf] || raw.holdings;
+    const navArr = raw[navKey] || raw["nav" + imSuf + suf] || raw["nav" + suf] || raw.nav;
+    const btObj = raw[btKey] || raw["backtest" + imSuf + suf] || raw["backtest" + suf] || raw.backtest;
+    const imMeta = PORT_IDLE_META[imKey] || PORT_IDLE_META.cash0;
+    const fullLbl = baseLabel + (isBH ? "" : (" · " + imMeta.tag + (useBuf ? " · <5%缓冲" : "")));
+    return {
+      ...raw,
+      label: fullLbl,
+      pos: posArr,
+      pos_vt: posArr,
+      nav: navArr,
+      holdings: holdArr,
+      stop_px: null,
+      stop_state: null,
+      backtest: btObj,
+      is_vt: imKey !== "cash0",
+      idle_mode: imKey,
+      bond_ratio: isBH ? 0.0 : imMeta.ratio,
+      is_buf: useBuf,
+      is_staged: useStaged,
+      is_dz: useDz,
+    };
+  }
+
   const basePos = raw["pos" + suf] || raw.pos;
   const baseVt = raw["pos_vt" + suf] || raw.pos_vt;
   const baseNav = raw["nav" + suf] || raw.nav;
@@ -1681,16 +1777,24 @@ function renderQuoteBar() {
     const bNav = a.rotation?.bench_nav?.[idx];
     const bValve = getBroadValvePos(a, idx);
     const hList = decodeHoldings(a, eng, idx);
+    const idleW = a.is_portfolio ? Math.max(0, 100 - Math.round(pos)) : 0;
+    const bondRatio = a.is_portfolio ? (eng.bond_ratio || 0) : 0;
+    const bondBullNow = a.is_portfolio ? Boolean(a.rotation?.bond_bull?.[idx]) : false;
+    const bondW = (bondRatio > 0 && bondBullNow) ? Math.round(idleW * bondRatio) : 0;
+    const bondTopPill = bondW > 0
+      ? ` <span class="pill mono" style="background:rgba(245,158,11,.18);color:#fde68a;border:1px solid rgba(245,158,11,.45);">🏦 十年债 ${bondW}%</span>`
+      : ``;
     const holdPills = hList.length
-      ? hList.map(h => `<span class="pill pill-up mono">🔥 ${h.short} ${h.weight}%</span>`).join(" ")
-      : `<span class="pill pill-down mono">⚪ 空仓观望 0%</span>`;
+      ? hList.map(h => `<span class="pill pill-up mono">🔥 ${h.short} ${h.weight}%</span>`).join(" ") + bondTopPill
+      : (bondW > 0 ? bondTopPill : `<span class="pill pill-down mono">⚪ 空仓观望 0%</span>`);
+    const posLbl = a.is_portfolio ? "风险总仓" : (eng.is_vt ? "15%波控仓" : "组合总仓");
     document.getElementById("quoteStats").innerHTML = `
       <span class="q-title">${a.short_name}</span>
       <span class="q-price mono ${chgCls}" title="策略净值 (基期1.000)">${px !== null && px !== undefined ? px.toFixed(3) : L.price}</span>
       <span class="mono ${chgCls}" style="font-weight:700;">${chg1d>=0?"+":""}${chg1d}%</span>
       <div class="q-stat"><span>${a.rotation?.bench_name || "基准"}净值</span><span class="mono" style="color:#94a3b8;">${bNav != null ? bNav.toFixed(3) : "-"}</span></div>
       <div class="q-stat"><span>宏观总阀</span><span class="mono ${bValve>0?'up':'down'}">${bValve}% (${sc != null ? sc.toFixed(1) : "-"}分)</span></div>
-      <div class="q-stat"><span>${eng.is_vt ? "15%波控仓" : "组合总仓"}</span><span class="mono ${posCls}">${pos.toFixed(0)}%</span></div>
+      <div class="q-stat"><span>${posLbl}</span><span class="mono ${posCls}">${pos.toFixed(0)}%</span></div>
       <div class="q-stat"><span>当前持仓</span><span style="display:inline-flex;gap:4px;align-items:center;">${holdPills}</span></div>
       ${pinBadge}
     `;
@@ -1757,7 +1861,6 @@ function renderObsTable() {
   }
 
   let okCnt = 0, mainTotal = 0, validCnt = 0, sumStrength = 0;
-  let auxOkCnt = 0, auxTotal = 0, auxValidCnt = 0, auxSumStrength = 0;
   let rowsData = a.observables.map((o, origIdx) => {
     const isAux = Boolean(o.aux_only);
     const v = isPinned ? o.series[idx] : o.latest;
@@ -1766,7 +1869,7 @@ function renderObsTable() {
       ? ((v !== null && v !== undefined && prevV !== null && prevV !== undefined) ? +(v - prevV).toFixed(1) : null)
       : o.chg20;
     const holdW = isRot ? (holdMap[o.id] || 0) : 0;
-    const okVal = isRot ? (holdW > 0 ? 1 : 0) : (isPinned && Array.isArray(o.ok_series) ? o.ok_series[idx] : (o.ok ? 1 : 0));
+    const okVal = (isRot && !isAux) ? (holdW > 0 ? 1 : 0) : (isPinned && Array.isArray(o.ok_series) ? o.ok_series[idx] : (o.ok ? 1 : 0));
     let strength = okVal === 1 ? 100 : (okVal === 0 ? 0 : null);
     if (isRot) {
       if (curEngine === "consensus") strength = o.soft_series?.[idx] ?? null;
@@ -1778,21 +1881,19 @@ function renderObsTable() {
     } else if ((curEngine === "rank756" || curEngine === "tiered" || curEngine === "smart") && Array.isArray(o.rank756_series)) strength = o.rank756_series[idx];
     else if (curEngine === "rank504" && Array.isArray(o.rank_series)) strength = o.rank_series[idx];
     else if (curEngine === "soft" && Array.isArray(o.soft_series)) strength = o.soft_series[idx];
-    else if (isAux && Array.isArray(o.rank756_series)) strength = o.rank756_series[idx];
     if (!isAux) {
       mainTotal++;
       if (okVal === 1) okCnt++;
       if (strength !== null && strength !== undefined) { validCnt++; sumStrength += strength; }
-    } else {
-      auxTotal++;
-      if (okVal === 1) auxOkCnt++;
-      if (strength !== null && strength !== undefined) { auxValidCnt++; auxSumStrength += strength; }
     }
     return { o, origIdx, isAux, v, c20, okVal, strength, holdW };
   });
 
   if (isRot) {
-    rowsData.sort((x, y) => (y.strength ?? -1) - (x.strength ?? -1));
+    rowsData.sort((x, y) => {
+      if (x.isAux !== y.isAux) return x.isAux ? 1 : -1;
+      return (y.strength ?? -1) - (x.strength ?? -1);
+    });
   }
 
   const fs = a.fresh_summary || { total: a.observables.length, fresh: a.observables.length, warn: 0, stale: 0, issues: [] };
@@ -1815,10 +1916,9 @@ function renderObsTable() {
   rowsData.forEach(({ o, origIdx, isAux, v, c20, okVal, strength, holdW }, dispRank) => {
     if (isAux && !auxHeaderAdded) {
       auxHeaderAdded = true;
-      const auxAvgTxt = auxValidCnt ? (auxSumStrength / auxValidCnt).toFixed(1) : "-";
       const sepTr = document.createElement("tr");
       sepTr.className = "obs-sep-row";
-      sepTr.innerHTML = `<td colspan="6">🧭 辅盘参考（参考均分 <b style="color:#f5d0fe;">${auxAvgTxt}</b> · ${auxOkCnt}/${auxTotal} 符合 · 不计入主策略仓位）</td>`;
+      sepTr.innerHTML = `<td colspan="6">🧭 辅盘参考（不计分 · 悬停行查看人工用法与更新状态，点击看趋势图）</td>`;
       tb.appendChild(sepTr);
     }
     const tr = document.createElement("tr");
@@ -1827,26 +1927,21 @@ function renderObsTable() {
     const c20Str = (c20 === null || c20 === undefined) ? "-" : `${c20>=0?"+":""}${c20}`;
     const c20Cls = (c20 === null || c20 === undefined) ? "" : (c20 >= 0 ? "up" : "down");
     const srcCls = isAux ? "src-aux" : (o.source === "国内" ? "src-cn" : "src-us");
-    const srcShort = isRot ? `${dispRank + 1}` : (isAux ? "参" : (o.source === "国内" ? "内" : "外"));
-    const holdBadge = (isRot && holdW > 0) ? `<span class="rot-hold-pill mono">🔥${holdW}%</span>` : ``;
+    const srcShort = (isRot && !isAux) ? `${dispRank + 1}` : (isAux ? "参" : (o.source === "国内" ? "内" : "外"));
+    const holdBadge = (isRot && !isAux && holdW > 0) ? `<span class="rot-hold-pill mono">🔥${holdW}%</span>` : ``;
     const fState = o.fresh || "fresh";
     const fCls = fState === "stale" ? "fresh-stale" : (fState === "warn" ? "fresh-warn" : "fresh-ok");
     const fMd = (o.data_date && o.data_date.length >= 10) ? o.data_date.slice(5) : (o.data_date || "-");
     const fFreqSuffix = (o.data_freq === "周" || o.data_freq === "月") ? o.data_freq : "";
     const freshCellHtml = `<span class="fresh-tag ${fCls} mono"><span class="fresh-dot"></span>${fMd}${fFreqSuffix}</span>`;
-    const condTxt = isRot
+    const condTxt = (isRot && !isAux)
       ? `宏${o.soft_series?.[idx] ?? "-"} · 强${o.rank_series?.[idx] ?? "-"}`
       : o.threshold_text;
     let lampHtml = '<span style="color:#64748b">-</span>';
     if (isAux) {
-      if (strength !== null && strength !== undefined) {
-        const col = strength >= eng.enter ? "#e879f9" : (strength < eng.exit ? "#64748b" : "#c084fc");
-        lampHtml = `<div class="str-wrap" title="辅盘参考分（不计入主策略仓位）"><span class="str-bar"><span class="str-fill" style="width:${strength}%;background:${col};"></span></span><span class="mono" style="color:${col};font-weight:700;min-width:20px;text-align:right;">${strength}</span></div>`;
-      } else {
-        lampHtml = okVal === 1
-          ? '<span class="pill" style="background:rgba(168,85,247,0.22);color:#e9d5ff;border:1px solid rgba(192,132,252,0.5);">符合</span>'
-          : '<span class="pill" style="background:rgba(71,85,105,0.22);color:#94a3b8;border:1px solid rgba(100,116,139,0.35);">观望</span>';
-      }
+      lampHtml = okVal === 1
+        ? '<span class="pill" style="background:rgba(168,85,247,0.22);color:#e9d5ff;border:1px solid rgba(192,132,252,0.5);">符合</span>'
+        : '<span class="pill" style="background:rgba(71,85,105,0.22);color:#94a3b8;border:1px solid rgba(100,116,139,0.35);">观望</span>';
     } else if (!isRot && curEngine === "binary") {
       if (okVal !== null && okVal !== undefined) {
         lampHtml = okVal === 1 ? '<span class="up">✔</span>' : '<span class="down">✘</span>';
@@ -1989,9 +2084,22 @@ function renderActionRadar() {
       prevList.forEach(h => { prevMap[h.key] = h.weight; prevTotW += h.weight; });
       const prevIdleW = Math.max(0, 100 - prevTotW);
 
+      const bondRatio = eng.bond_ratio || 0;
+      const bondBullNow = Boolean(a.rotation?.bond_bull?.[idx]);
+      const bondBullPrev = prevIdx >= 0 ? Boolean(a.rotation?.bond_bull?.[prevIdx]) : false;
+      const bondPxNow = a.rotation?.bond_px?.[idx];
+      const bondMaNow = a.rotation?.bond_ma60?.[idx];
+      const cn10yNow = a.rotation?.bond_cn10y?.[idx];
+      const bondEtf = a.rotation?.bond_etf || "511260";
+      const shortEtf = a.rotation?.short_etf || "511360";
+
+      const bondW = (bondRatio > 0 && bondBullNow) ? Math.round(idleW * bondRatio) : 0;
+      const shortW = Math.max(0, idleW - bondW);
+      const prevBondW = (bondRatio > 0 && bondBullPrev) ? Math.round(prevIdleW * bondRatio) : 0;
+      const prevShortW = Math.max(0, prevIdleW - prevBondW);
+
       const secKeys = a.rotation?.sector_keys || [];
       const secShorts = a.rotation?.sector_shorts || [];
-      const secEtfs = a.rotation?.sector_etfs || [];
 
       const buildLiveHtml = (capStr) => {
         const capNum = parseFloat(capStr);
@@ -2015,8 +2123,14 @@ function renderActionRadar() {
               }
               return `<span class="pill" style="background:rgba(59,130,246,.16);color:#bfdbfe;border:1px solid rgba(59,130,246,.45);">🌐 <b>${h.short}</b> ${h.weight}%${fmtAmt(h.weight)} <span style="color:#93c5fd;">[${h.etf}]</span>${warnTag}</span>`;
             }).join(" ")
-          : `<span style="color:#94a3b8;">当前 4 大宏观标的均空仓，100%${fmtAmt(100)} 停泊闲置现金/短债 ETF。</span>`;
-        const cashPill = idleW > 0 ? `<span class="pill term-tip" data-term="cash_yield" style="background:rgba(16,185,129,.14);color:#6ee7b7;border:1px solid rgba(16,185,129,.40);">💰 闲置短债/现金 <b>${idleW}%</b>${fmtAmt(idleW)} [511360/SGOV]</span>` : ``;
+          : `<span style="color:#94a3b8;">当前 4 大风险标的均空仓，100%${fmtAmt(100)} 进入闲置资金承接。</span>`;
+
+        const bondPill = bondW > 0
+          ? `<span class="pill term-tip" data-term="cash_yield" style="background:rgba(245,158,11,.16);color:#fde68a;border:1px solid rgba(245,158,11,.48);">🏦 <b>十年国债</b> ${bondW}%${fmtAmt(bondW)} <span style="color:#fcd34d;">[${bondEtf} ≥MA60]</span></span>`
+          : ``;
+        const cashPill = shortW > 0
+          ? `<span class="pill term-tip" data-term="cash_yield" style="background:rgba(16,185,129,.14);color:#6ee7b7;border:1px solid rgba(16,185,129,.40);">💰 ${eng.idle_mode === "cash0" ? "闲置现金" : "短债/货基"} <b>${shortW}%</b>${fmtAmt(shortW)} [${shortEtf}/SGOV]</span>`
+          : ``;
 
         let rebalHtml = "";
         if (prevIdx >= 0) {
@@ -2037,19 +2151,26 @@ function renderActionRadar() {
               actions.push(`<span style="color:#94a3b8;font-size:10px;padding:1px 4px;">· ${secShorts[ci]} 维持 ${cw}% 不动</span>`);
             }
           }
-          const dIdle = idleW - prevIdleW;
-          if (dIdle !== 0) {
-            const isIn = dIdle > 0;
-            actions.push(`<span style="color:#6ee7b7;font-size:10px;padding:1px 4px;">💰 短债 ${prevIdleW}%→${idleW}% (${isIn ? "申购+" : "赎回"}${dIdle}%${fmtDiffAmt(dIdle)})</span>`);
+          const dBond = bondW - prevBondW;
+          if (dBond !== 0) {
+            const isBuyB = dBond > 0;
+            actions.push(`<span class="pill" style="background:rgba(245,158,11,.14);color:#fde68a;border:1px solid rgba(245,158,11,.42);">${isBuyB ? "▲" : "▼"} <b>十年债${bondEtf}</b> ${prevBondW}%→${bondW}% (${isBuyB ? "买入+" : "卖出"}${dBond}%${fmtDiffAmt(dBond)})</span>`);
+          } else if (bondW > 0) {
+            actions.push(`<span style="color:#fcd34d;font-size:10px;padding:1px 4px;">· 十年债${bondEtf} 维持 ${bondW}%</span>`);
           }
-          const hasAnyChange = secKeys.some(k => (curMap[k] || 0) !== (prevMap[k] || 0));
+          const dShort = shortW - prevShortW;
+          if (dShort !== 0) {
+            const isIn = dShort > 0;
+            actions.push(`<span style="color:#6ee7b7;font-size:10px;padding:1px 4px;">💰 短债${shortEtf} ${prevShortW}%→${shortW}% (${isIn ? "申购+" : "赎回"}${dShort}%${fmtDiffAmt(dShort)})</span>`);
+          }
+          const hasAnyChange = secKeys.some(k => (curMap[k] || 0) !== (prevMap[k] || 0)) || dBond !== 0 || dShort !== 0;
           rebalHtml = hasAnyChange
             ? actions.join(" ")
             : `<span style="color:#6ee7b7;">✅ 与上周五 (${prevDt}) 持仓完全一致，本周无需调仓。</span>`;
         } else {
           rebalHtml = `<span style="color:#94a3b8;">已到达历史起点，无更早一周持仓对照。</span>`;
         }
-        return { holdPills, cashPill, rebalHtml };
+        return { holdPills, bondPill, cashPill, rebalHtml };
       };
 
       const initLive = buildLiveHtml(liveCapitalWan);
@@ -2059,30 +2180,34 @@ function renderActionRadar() {
         const res = buildLiveHtml(liveCapitalWan);
         const elAlloc = document.getElementById("portLiveAllocRow");
         const elRebal = document.getElementById("portLiveRebalRow");
-        if (elAlloc) elAlloc.innerHTML = `${res.holdPills} ${res.cashPill}`;
+        if (elAlloc) elAlloc.innerHTML = `${res.holdPills} ${res.bondPill} ${res.cashPill}`;
         if (elRebal) elRebal.innerHTML = res.rebalHtml;
       };
 
+      const bondStatTxt = bondPxNow != null && bondMaNow != null
+        ? `<span style="color:${bondBullNow ? '#fcd34d' : '#94a3b8'};font-size:10.5px;">511260 ${bondPxNow.toFixed(2)} ${bondBullNow ? '≥' : '<'} MA60(${bondMaNow.toFixed(2)})${cn10yNow != null ? ` · 10Y=${cn10yNow.toFixed(2)}%` : ''}</span>`
+        : ``;
       const swBtn = curEngine === "consensus"
-        ? `<button class="quick-opt-btn" onclick="setEngine('rank756')">⚡ 切回动态风险平价(推荐)</button>`
-        : `<button class="quick-opt-btn" style="border-color:rgba(16,185,129,.55);background:rgba(16,185,129,.16);color:#6ee7b7;" onclick="setEngine('consensus')">⚖️ 对比纯风险平价(回撤-7%)</button>`;
+        ? `<button class="quick-opt-btn" onclick="setEngine('rank756')">⚡ 切回主力动态风险平价</button>`
+        : `<button class="quick-opt-btn" style="border-color:rgba(16,185,129,.55);background:rgba(16,185,129,.16);color:#6ee7b7;" onclick="setEngine('consensus')">⚖️ 对比稳健高夏普(-6.8%回撤)</button>`;
       panel.innerHTML = `
         <div class="radar-grid mono">
           <div class="radar-card wide" style="border-left:3px solid ${pCol};">
-            <div class="radar-k"><span>🌐 ${pinnedIdx !== null ? dt + " 组合快照" : "今日 4 大标的组合配比"} · ${eng.label}</span><span>${swBtn}</span></div>
+            <div class="radar-k"><span>🌐 ${pinnedIdx !== null ? dt + " 组合快照" : "今日组合配比"} · ${eng.label}</span><span>${swBtn}</span></div>
             <div class="radar-v" style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;">
-              <span>风险总仓 <b style="color:${pCol};font-size:12.5px;">${totW}%</b></span>
-              <span>闲置短债/现金 <b style="color:#6ee7b7;">${idleW}%</b></span>
+              <span>风险仓 <b style="color:${pCol};font-size:12.5px;">${totW}%</b></span>
+              ${bondW > 0 ? `<span>十年债 <b style="color:#fde68a;">${bondW}%</b></span>` : ``}
+              ${shortW > 0 ? `<span>短债/现 <b style="color:#6ee7b7;">${shortW}%</b></span>` : ``}
               <span style="display:inline-flex;align-items:center;gap:4px;color:#cbd5e1;font-size:10.5px;">实盘资金 <input type="number" min="0" step="1" placeholder="如100" value="${liveCapitalWan.replace(/"/g, "&quot;")}" oninput="window._updatePortfolioLiveCap(this.value)" style="width:58px;background:#0f172a;color:#fde68a;border:1px solid #334155;border-radius:4px;padding:1px 5px;font-size:11px;font-family:inherit;font-weight:700;outline:none;" title="仅保存在本地浏览器，用于将持仓比例实时换算为具体金额（万元）" /> 万元</span>
-              <span style="color:#94a3b8;font-size:10.5px;">08起累计净值 <b style="color:#fff;">${px != null ? px.toFixed(3) : "-"}</b> vs B&amp;H <b>${bNav != null ? bNav.toFixed(3) : "-"}</b></span>
+              ${bondStatTxt}
             </div>
           </div>
           <div class="radar-card wide">
-            <div class="radar-k"><span>📊 当日建议实盘资金分配（严格同步 4 大底层模型）</span><span style="color:#fde68a;cursor:pointer;" onclick="setRightBottomTab('guide')">⚠️ 实盘注意 ▸</span></div>
-            <div id="portLiveAllocRow" class="radar-v" style="display:flex;flex-wrap:wrap;gap:5px;font-size:10.5px;font-weight:500;">${initLive.holdPills} ${initLive.cashPill}</div>
+            <div class="radar-k"><span>📊 当日建议实盘资金分配（4大风险标的 + 闲置国债/短债）</span><span style="color:#fde68a;cursor:pointer;" onclick="setRightBottomTab('guide')">⚠️ 实盘注意 ▸</span></div>
+            <div id="portLiveAllocRow" class="radar-v" style="display:flex;flex-wrap:wrap;gap:5px;font-size:10.5px;font-weight:500;">${initLive.holdPills} ${initLive.bondPill} ${initLive.cashPill}</div>
           </div>
           <div class="radar-card wide">
-            <div class="radar-k"><span>📋 对比上周五${prevDt ? " (" + prevDt + ")" : ""} 实盘调仓指令</span><span style="color:#94a3b8;font-size:10px;">周五收盘确认 · 下周一执行</span></div>
+            <div class="radar-k"><span>📋 对比上周五${prevDt ? " (" + prevDt + ")" : ""} 实盘调仓指令${eng.is_buf ? "（已过滤<5%微调）" : ""}</span><span style="color:#94a3b8;font-size:10px;">周五收盘确认 · 下周一执行</span></div>
             <div id="portLiveRebalRow" class="radar-v" style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:10.5px;font-weight:500;">${initLive.rebalHtml}</div>
           </div>
         </div>`;
@@ -4769,14 +4894,23 @@ const TERM_GLOSSARY = {
       `</div><div class="tt-tip-foot">💡 实盘用法：默认关闭以保持原版信号纯净；对回撤敏感或操作 A股/黄金/原油 时建议开启，按标的独立记忆。</div>`,
   },
   cash_yield: {
-    title: "💰 闲置短债 / 货币吃息（+1.5% 年化模拟开关）",
-    desc: `4 大宏观标的组合平均有 <b>38%~59%</b> 的时间存在闲置资金，本开关用于量化“空仓期不让现金闲置”的复利增厚：<br/>` +
+    title: "🏦 闲置资金跷跷板引擎（点击循环切换 4 档 · 绝不挤占风险仓位）",
+    desc: `当 4 大风险标的合计仓位 &lt;100% 时，把空仓出来的闲置资金自动分配给十年国债 ETF (<b>511260</b>) 或短融/货基 (<b>511360</b>)：<br/>` +
       `<div class="tt-sched">` +
-      `<div class="tt-sched-row"><span><b>关闭（闲置现金 0%）</b></span><span class="tt-freq">最保守纯策略口径，仅统计风险资产端买卖收益</span></div>` +
-      `<div class="tt-sched-row"><span><b>开启（+1.5% 短债吃息）</b></span><span class="tt-freq" style="color:#6ee7b7;">按当前人民币低利率环境保守按 1.5% 年化计息（1Y国债/货基约 1.0%~1.5%）</span></div>` +
-      `<div class="tt-sched-row"><span><b>国内实盘停泊工具</b></span><span class="tt-freq">短融 ETF (511360) / 国债 ETF (511010) / 银华日利 (511880)</span></div>` +
-      `<div class="tt-sched-row"><span><b>海外实盘停泊工具</b></span><span class="tt-freq">美债超短债 ETF (SGOV / BIL) · T+0 高流动性，人民币本位需另计汇率波动</span></div>` +
-      `</div><div class="tt-tip-foot">💡 实盘用法：空仓出来的资金随手买进短债/货币 ETF，下周五出多头信号再卖出切回标的。</div>`,
+      `<div class="tt-sched-row"><span><b>🏦 100%十年债 (推荐默认)</b></span><span class="tt-freq" style="color:#fde68a;">511260 ≥ MA60 时闲置全买 511260；跌破退回 1.5% 短债</span></div>` +
+      `<div class="tt-sched-row"><span><b>🏦 50%十年债 (低利率折中)</b></span><span class="tt-freq" style="color:#93c5fd;">闲置一半买 511260(≥MA60) + 一半停泊 511360 短融</span></div>` +
+      `<div class="tt-sched-row"><span><b>💰 1.5%短债 / 0%现金</b></span><span class="tt-freq">不配长债，停泊 511360 短融或纯 0% 现金对照</span></div>` +
+      `<div class="tt-sched-row"><span><b>回测与实盘口径</b></span><span class="tt-freq" style="color:#6ee7b7;">2017-08起100%实盘511260 · 全交易按保守10bps扣费</span></div>` +
+      `</div><div class="tt-tip-foot">⚠️ 低利率提示：当前国内 10Y 收益率已处历史低位，务必保留 ≥MA60 趋势熔断（跌破自动退回短融防债熊回撤）。</div>`,
+  },
+  port_buf: {
+    title: "🧷 <5% 无交易调仓缓冲带（组合总控专属 · 推荐默认开启）",
+    desc: `专治风险平价每周因 60 日波动率微小变动导致的零碎换手：<br/>` +
+      `<div class="tt-sched">` +
+      `<div class="tt-sched-row"><span><b>过滤规则</b></span><span class="tt-freq" style="color:#86efac;">已有持仓单周目标权重变动 &lt;5% → 维持原仓位不动</span></div>` +
+      `<div class="tt-sched-row"><span><b>零延迟原则</b></span><span class="tt-freq" style="color:#fbbf24;">新开仓 (0%→&gt;0%) 与止损/清仓 (&gt;0%→0%) 永远立即执行</span></div>` +
+      `<div class="tt-sched-row"><span><b>19年实测收益</b></span><span class="tt-freq" style="color:#7dd3fc;">调仓次数直降约 40%，夏普持平或略升、最大回撤小幅改善</span></div>` +
+      `</div><div class="tt-tip-foot">💡 实盘用法：省心省手续费且同步减少与十年国债的镜像微调。</div>`,
   },
   port_smart: {
     title: "🚀 动态活跃等权（单标上限 50% · 进取档）",
@@ -4859,7 +4993,7 @@ const TERM_GLOSSARY = {
   update_cn: {
     title: "🔄 更新国内 · 各观测点更新周期（北京时间）",
     desc: `<div class="tt-sched">` +
-      `<div class="tt-sched-row"><span>沪深300 / 中证1000 / 510300ETF 价量</span><span class="tt-freq">日更 · 交易日 15:10 后</span></div>` +
+      `<div class="tt-sched-row"><span>沪深300 / 中证1000 / 510300 / 511260十年债ETF</span><span class="tt-freq">日更 · 交易日 15:10 后</span></div>` +
       `<div class="tt-sched-row"><span>中金所 IF 主力期指（基差率）</span><span class="tt-freq">日更 · 交易日 15:15 后</span></div>` +
       `<div class="tt-sched-row"><span>银行间 FDR007 / 中国 10Y 国债</span><span class="tt-freq">日更 · 工作日 17:30 后</span></div>` +
       `<div class="tt-sched-row"><span>A股股债利差 (CN_EBS)</span><span class="tt-freq">日更 · 交易日 18:00 后</span></div>` +

@@ -23,6 +23,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: "build-apk-${{ github.ref }}"
@@ -62,6 +64,16 @@ jobs:
           GITHUB_REPOSITORY: "${{ github.repository }}"
         run: |
           python scripts/build_mobile_web.py --out www
+          cp -r www docs
+          python -c "import gzip, pathlib; pathlib.Path('docs/data/dashboard.json').write_bytes(gzip.decompress(pathlib.Path('docs/data/dashboard.json.gz').read_bytes()))"
+
+      - name: Sync updated dashboard & PWA directly to gh-pages (prevents stale cloud sync)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./docs
+          publish_branch: gh-pages
+          force_orphan: true
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -134,16 +146,16 @@ jobs:
       - name: Collect APK artifacts
         run: |
           mkdir -p release_apks
-          cp android/app/build/outputs/apk/debug/app-debug.apk release_apks/QuantTerminal-v5.6-android-harmonyos-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release_apks/QuantTerminal-v5.7-android-harmonyos-debug.apk
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk release_apks/QuantTerminal-v5.6-android-harmonyos-release.apk
+            cp android/app/build/outputs/apk/release/app-release.apk release_apks/QuantTerminal-v5.7-android-harmonyos-release.apk
           fi
           ls -lh release_apks/
 
       - name: Upload APK to Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: QuantTerminal-v5.6-Android-HarmonyOS-APK
+          name: QuantTerminal-v5.7-Android-HarmonyOS-APK
           path: release_apks/*.apk
           retention-days: 30
 

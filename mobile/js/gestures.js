@@ -1,5 +1,5 @@
-/* ==================== Eastmoney-Grade Touch & Mouse Gesture Engine ==================== */
-/* Features: Fling Inertia, 2-Finger Anchor Pinch-Zoom, Locked Crosshair, Draw/Measure Tools */
+/* ==================== Eastmoney-Grade Touch & Mouse Gesture Engine (Trap-Free v5.7) ==================== */
+/* Features: Fling Inertia, 2-Finger Anchor Pinch-Zoom, Smart Crosshair (Grab Line to Scrub / Swipe Away or Tap to Dismiss) */
 (function (global) {
   "use strict";
 
@@ -23,7 +23,7 @@
       onToolPoint,   // (tool, phase, idx, val) => void   phase: "down"|"move"|"up"|"tap"
     } = opts;
 
-    let mode = "idle"; // idle | pending | pan | scroll | cross | pinch | tool
+    let mode = "idle"; // idle | pending | pending_locked_near | pending_locked_far | pan | scroll | cross | pinch | tool
     let startX = 0, startY = 0;
     let initStart = 0, initEnd = 0;
     let initDist = 0, anchorRatio = 0.5, anchorIdx = 0;
@@ -57,7 +57,6 @@
       const rect = el.getBoundingClientRect();
       const rot = isRotated ? isRotated() : false;
       if (rot) {
-        // Element is CSS rotated +90deg clockwise
         return {
           x: clientY - rect.top,
           y: rect.right - clientX,
@@ -79,6 +78,13 @@
       return Math.round(st.start + ratio * (st.end - st.start));
     };
 
+    const localXFromIdx = (idx, spanW) => {
+      const st = getState();
+      const span = Math.max(1, st.end - st.start);
+      const ratio = (idx - st.start) / span;
+      return padL + ratio * Math.max(1, spanW - padL - padR);
+    };
+
     const valFromClient = (clientX, clientY) => {
       const mc = getMainCanvas ? getMainCanvas() : null;
       const sc = getMainScale ? getMainScale() : null;
@@ -93,6 +99,14 @@
       const sp = Math.max(20, Math.min(totalLen - 1, Math.round(span)));
       const ns = Math.max(0, Math.min(totalLen - 1 - sp, Math.round(start)));
       return { start: ns, end: ns + sp };
+    };
+
+    const unlockCross = (st) => {
+      if (st.crossLocked || st.crossIdx >= 0) {
+        st.crossIdx = -1;
+        st.crossLocked = false;
+        if (onCrossChange) onCrossChange(-1, false);
+      }
     };
 
     const startFling = (vIdxPerMs) => {
@@ -157,9 +171,13 @@
           return;
         }
 
-        // If crosshair is already locked, dragging moves it directly
+        // Smart locked-crosshair UX:
+        // - Grabbing near the crosshair line (±38px) scrubs dates smoothly;
+        // - Swiping anywhere else automatically unlocks crosshair and pans the timeline!
+        // - Quick tapping anywhere dismisses the crosshair immediately!
         if (st.crossLocked && st.crossIdx >= 0) {
-          mode = "pending_locked";
+          const lineX = localXFromIdx(st.crossIdx, pt.spanW);
+          mode = Math.abs(pt.x - lineX) <= 38 ? "pending_locked_near" : "pending_locked_far";
           return;
         }
 
@@ -209,9 +227,21 @@
           return;
         }
 
-        if (mode === "pending_locked" && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
+        if (mode === "pending_locked_near" && (Math.abs(dx) > 7 || Math.abs(dy) > 7)) {
           mode = "cross";
           el.classList.add("locking");
+        }
+
+        if (mode === "pending_locked_far" && (Math.abs(dx) > 9 || Math.abs(dy) > 9)) {
+          const rot = isRotated ? isRotated() : false;
+          if (rot || Math.abs(dx) >= Math.abs(dy) * 0.85) {
+            // Auto-unlock crosshair & seamlessly pan timeline!
+            unlockCross(st);
+            mode = "pan";
+            el.classList.add("locking");
+          } else {
+            mode = "scroll";
+          }
         }
 
         if (mode === "pending" && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
@@ -279,17 +309,15 @@
         if (performance.now() - lastMoveTime < 90) {
           startFling(velocity);
         }
-      } else if (mode === "pending_locked" && performance.now() - tapStartTime < 260) {
-        // Quick tap on locked crosshair dismisses it (Eastmoney behavior!)
-        st.crossIdx = -1;
-        st.crossLocked = false;
-        if (onCrossChange) onCrossChange(-1, false);
+      } else if ((mode === "pending_locked_near" || mode === "pending_locked_far") && performance.now() - tapStartTime < 480) {
+        // Generous single-tap anywhere dismisses locked crosshair cleanly!
+        unlockCross(st);
         sched();
       }
       mode = "idle";
     }, { passive: true });
 
-    /* -------------------- MOUSE EVENTS (Desktop / Tablet / Browser Preview) -------------------- */
+    /* -------------------- MOUSE EVENTS (Desktop / Tablet / Trackpad / Browser Preview) -------------------- */
     let mouseDown = false;
     let mouseMoved = false;
 
@@ -325,6 +353,7 @@
         return;
       }
       if (mouseMoved) {
+        // Dragging pans timeline smoothly even if crosshair was active
         const span = initEnd - initStart;
         const plotW = Math.max(100, pt.spanW - padL - padR);
         const shift = Math.round((-(pt.x - startX) / plotW) * span);
@@ -350,14 +379,14 @@
       }
       if (!mouseMoved && e.target && el.contains(e.target)) {
         const idx = idxFromLocalX(pt.x, pt.spanW);
-        if (st.crossLocked && Math.abs(idx - st.crossIdx) <= 2) {
-          st.crossIdx = -1;
-          st.crossLocked = false;
+        if (st.crossLocked) {
+          // Clicking anywhere while locked immediately dismisses crosshair (trap-free!)
+          unlockCross(st);
         } else {
           st.crossIdx = idx;
           st.crossLocked = true;
+          if (onCrossChange) onCrossChange(st.crossIdx, true);
         }
-        if (onCrossChange) onCrossChange(st.crossIdx, st.crossLocked);
         sched();
       }
     });

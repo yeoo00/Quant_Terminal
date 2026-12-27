@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-<meta name="theme-color" content="#080b11" id="metaThemeColor" />
+<meta name="theme-color" content="#07090e" id="metaThemeColor" />
 <meta name="mobile-web-app-capable" content="yes" />
-<title>量化决策终端 Pro v5.6</title>
+<title>量化决策终端 Pro v5.7</title>
 <link rel="manifest" href="./manifest.json" />
 <link rel="stylesheet" href="./styles/tokens.css" />
 <link rel="stylesheet" href="./styles/app.css" />
@@ -14,7 +14,7 @@
 
 <div id="loadingMask">
   <div class="spinner"></div>
-  <div style="font-size:12.5px;color:var(--sub);font-weight:500;">正在初始化跨市场量化终端 v5.6...</div>
+  <div style="font-size:12.5px;color:var(--sub);font-weight:500;">正在初始化跨市场量化终端 v5.7...</div>
 </div>
 
 <div class="app-shell">
@@ -23,7 +23,7 @@
     <div class="hdr-left">
       <img class="hdr-logo" src="./icons/icon-96.png" alt="Logo" onerror="this.style.display='none'" />
       <div class="hdr-brand-wrap">
-        <div class="hdr-title">量化决策终端 <span class="hdr-ver mono">v5.6</span></div>
+        <div class="hdr-title">量化决策终端 <span class="hdr-ver mono">v5.7</span></div>
         <div class="hdr-sub mono" id="hdrDate">数据加载中...</div>
       </div>
     </div>
@@ -121,13 +121,14 @@
             </div>
             <div class="tf-actions">
               <button class="chip-btn on" id="btnMktRelPct" style="display:none;" onclick="QTApp.togglePortRelPct()">区间%</button>
+              <button class="chip-btn" id="btnAnnoToggle" onclick="QTApp.toggleAnnoBar()">图层</button>
               <button class="chip-btn mono" id="btnLogScale" onclick="QTApp.toggleOverlay('logScale')">Log</button>
               <button class="chip-btn" id="btnSubCount" onclick="QTApp.toggleSubCount()">双副图</button>
               <button class="chip-btn" onclick="QTApp.openDateJumpSheet()">跳日期</button>
             </div>
           </div>
 
-          <!-- Rich Toggleable Annotation Layer Strip -->
+          <!-- Rich Toggleable Annotation Layer Strip (Collapsible to maximize chart area) -->
           <div class="anno-bar" id="annoBar"></div>
 
           <!-- Collapsible Desktop Drawing & Range Measure Toolbar -->
@@ -244,15 +245,25 @@
 
       <div class="sec-hdr">
         <span>组合走势 &amp; 水下回撤对比</span>
-        <div style="display:flex;align-items:center;gap:5px;">
+        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
           <button class="chip-btn" id="btnPortTf1Y" onclick="QTApp.setPortDays(252)">1年</button>
           <button class="chip-btn on" id="btnPortTf3Y" onclick="QTApp.setPortDays(756)">3年</button>
+          <button class="chip-btn" id="btnPortTf10Y" onclick="QTApp.setPortDays(2520)">10年</button>
           <button class="chip-btn" id="btnPortTfALL" onclick="QTApp.setPortDays(99999)">全部</button>
           <button class="chip-btn on" id="btnPortRelPct" onclick="QTApp.togglePortRelPct()">区间%</button>
+          <button class="chip-btn gold" onclick="QTApp.openPortfolioFullscreen()">横屏</button>
         </div>
       </div>
       <div class="port-chart-card">
         <div class="chart-hud-strip mono" id="portChartHud"></div>
+        <div class="cross-stepper mono" id="portCrossStepper">
+          <span style="font-size:10.5px;color:var(--gold);font-weight:600;">组合定格查价</span>
+          <div style="display:flex;align-items:center;gap:5px;">
+            <button class="cs-btn" onclick="QTApp.stepPortCross(-1)">‹ 上一日</button>
+            <button class="cs-btn" onclick="QTApp.stepPortCross(1)">下一日 ›</button>
+            <button class="cs-btn close" onclick="QTApp.clearPortCross()">✕ 取消定格</button>
+          </div>
+        </div>
         <div class="chart-touch-area" id="portTouchArea">
           <canvas class="port-canvas" id="portCanvas"></canvas>
           <div class="sub-header-bar mono" id="portDdBar"></div>
@@ -289,19 +300,36 @@
   </nav>
 </div>
 
-<!-- Fullscreen Landscape Modal (Fixed HiDPI Coordinates!) -->
+<!-- Fullscreen Landscape Modal (Full Feature Parity + Trap-Free Crosshair Bar!) -->
 <div id="fsOverlay">
   <div id="fsStage">
     <div class="fs-topbar">
-      <div class="fs-info mono" id="fsHeaderInfo"></div>
-      <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-        <button class="chip-btn" onclick="QTApp.setFsDays(63)">3月</button>
-        <button class="chip-btn" onclick="QTApp.setFsDays(252)">1年</button>
-        <button class="chip-btn" onclick="QTApp.setFsDays(756)">3年</button>
-        <button class="chip-btn" onclick="QTApp.setFsDays(2520)">10年</button>
-        <button class="chip-btn" onclick="QTApp.setFsDays(99999)">全</button>
+      <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+        <button class="chip-btn gold" id="fsAssetBtn" onclick="QTApp.openAssetPicker()" title="切换标的">A股 510300 ▾</button>
+        <div class="fs-info mono" id="fsHeaderInfo"></div>
+      </div>
+      <div class="fs-actions" id="fsActions">
+        <button class="chip-btn" data-fsdays="63" onclick="QTApp.setFsDays(63)">3月</button>
+        <button class="chip-btn" data-fsdays="252" onclick="QTApp.setFsDays(252)">1年</button>
+        <button class="chip-btn" data-fsdays="756" onclick="QTApp.setFsDays(756)">3年</button>
+        <button class="chip-btn" data-fsdays="2520" onclick="QTApp.setFsDays(2520)">10年</button>
+        <button class="chip-btn" data-fsdays="99999" onclick="QTApp.setFsDays(99999)">全</button>
+        <button class="chip-btn on" id="fsRelPctBtn" style="display:none;" onclick="QTApp.togglePortRelPct()">区间%</button>
+        <button class="chip-btn gold" id="fsIdleBtn" style="display:none;" onclick="QTApp.cyclePortIdle()">十年债</button>
+        <button class="chip-btn on" id="fsBufBtn" style="display:none;" onclick="QTApp.togglePref('PORTFOLIO','portBuf')">5%缓冲</button>
+        <button class="chip-btn" onclick="QTApp.openStrategySheet()">策略</button>
+        <button class="chip-btn" onclick="QTApp.cycleSubSlot(1)">切副图</button>
         <button class="chip-btn mono" id="fsLogBtn" onclick="QTApp.toggleOverlay('logScale')">Log</button>
-        <button class="chip-btn on" onclick="QTApp.closeFullscreen()">退出横屏</button>
+        <button class="chip-btn" id="fsSideToggle" onclick="QTApp.toggleFsSide()">盘口</button>
+        <button class="chip-btn close-fs" onclick="QTApp.closeFullscreen()">退出</button>
+      </div>
+    </div>
+    <div class="fs-cross-bar mono" id="fsCrossBar">
+      <span id="fsCrossLabel" style="color:var(--gold);font-weight:700;">定格查价中</span>
+      <div style="display:flex;align-items:center;gap:5px;">
+        <button class="cs-btn" onclick="QTApp.stepCross(-1)">‹ 上一日</button>
+        <button class="cs-btn" onclick="QTApp.stepCross(1)">下一日 ›</button>
+        <button class="cs-btn close" onclick="QTApp.clearCross()">✕ 取消定格 · 恢复拖动</button>
       </div>
     </div>
     <div class="fs-body">

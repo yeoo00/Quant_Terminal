@@ -80,18 +80,21 @@ def main():
     assert usdcnh_wknd == 0, f"USDCNH 仍含周末行: {usdcnh_wknd}"
     assert any("[AUDIT OK]" in x for x in ovs_audit), f"海外数据门禁未通过: {ovs_audit}"
 
-    # 4b. 国内底表关键断言验证（CN10Y 2012起预热 + CN_M1_YOY +45d 滞后完整度）
+    # 4b. 国内底表关键断言验证（CN10Y 2012起预热 + ETF511260 + CN_M1_YOY +45d 滞后完整度）
     dom_new = pd.read_csv(DOM_CSV, index_col=0, parse_dates=True).sort_index()
     cn10_s = dom_new["CN10Y"].dropna()
+    b10_s = dom_new["ETF511260_CLOSE"].dropna() if "ETF511260_CLOSE" in dom_new.columns else pd.Series(dtype=float)
     m1_s = dom_new["CN_M1_YOY"].dropna()
     m1_gap = int(m1_s.index.to_series().diff().dt.days.max())
     print(f"[CHECK] CN10Y 覆盖={cn10_s.index.min().date()}..{cn10_s.index.max().date()} (n={len(cn10_s)})")
+    print(f"[CHECK] ETF511260 覆盖={b10_s.index.min().date()}..{b10_s.index.max().date()} (n={len(b10_s)}, max|r|={b10_s.pct_change().abs().max()*100:.2f}%)")
     print(f"[CHECK] CN_M1_YOY(+45d) 覆盖={m1_s.index.min().date()}..{m1_s.index.max().date()} (n={len(m1_s)}, 最大间隔={m1_gap}天)")
     dom_audit = du.audit_domestic_df(dom_new)
     for line in dom_audit:
         print("  ", line)
 
     assert cn10_s.index.min() <= pd.Timestamp("2014-12-31"), f"CN10Y 缺少 2015 前预热期: {cn10_s.index.min()}"
+    assert len(b10_s) >= 2000 and b10_s.pct_change().abs().max() < 0.035, f"ETF511260 异常: n={len(b10_s)}"
     assert len(m1_s) >= 140 and m1_gap <= 45, f"CN_M1_YOY 断档或样本不足: n={len(m1_s)}, gap={m1_gap}"
     assert any("[AUDIT OK]" in x for x in dom_audit), f"国内数据门禁未通过: {dom_audit}"
 
@@ -109,13 +112,14 @@ def main():
         bt_full = payload["assets"][akey]["engines"]["smart"]["backtest_ma20_st_dz"]
         print(f"[ENGINE OK] {label:10s} 默认(_st)      OOS CAGR={bt_st['OOS']['cagr']:+.2f}%, Sh={bt_st['OOS']['sharpe']:.2f}, MDD={bt_st['OOS']['mdd']:.2f}% | ALL CAGR={bt_st['ALL']['cagr']:+.2f}%, Sh={bt_st['ALL']['sharpe']:.2f}")
         print(f"[ENGINE OK] {label:10s} 全开(_ma20_dz) OOS CAGR={bt_full['OOS']['cagr']:+.2f}%, Sh={bt_full['OOS']['sharpe']:.2f}, MDD={bt_full['OOS']['mdd']:.2f}% | ALL CAGR={bt_full['ALL']['cagr']:+.2f}%, Sh={bt_full['ALL']['sharpe']:.2f}")
-    print("\n[PORTFOLIO OOS (2022-latest, _st 默认渐进建仓 · 0% vs +1.5%短债)]")
+    print("\n[PORTFOLIO ALL & OOS (_ma20_st 默认渐进+飞刀 · 1.5%短债 vs 100%十年国债(≥MA60) vs +5%缓冲带)]")
     port = payload["assets"]["PORTFOLIO"]["engines"]
-    for ek in ["smart", "vote23", "consensus", "rank756", "soft", "binary"]:
-        suf = "_st" if ek != "binary" else ""
-        b0 = port[ek][f"backtest{suf}"]["OOS"]
-        b1 = port[ek][f"backtest_vt{suf}"]["OOS"]
-        print(f"  {ek:9s}: 0% -> CAGR {b0['cagr']:+.2f}% / Sh {b0['sharpe']:.2f} / MDD {b0['mdd']:.2f}%  |  +1.5% -> CAGR {b1['cagr']:+.2f}% / Sh {b1['sharpe']:.2f} / MDD {b1['mdd']:.2f}%")
+    for ek in ["rank756", "consensus", "vote23", "smart", "soft", "binary"]:
+        suf = "_ma20_st" if ek != "binary" else ""
+        b_sh = port[ek][f"backtest_vt{suf}"]["ALL"]
+        b_b100 = port[ek].get(f"backtest_b100{suf}", port[ek][f"backtest_vt{suf}"])["ALL"]
+        b_buf = port[ek].get(f"backtest_b100_buf{suf}", port[ek].get(f"backtest_b100{suf}", port[ek][f"backtest_vt{suf}"]))["ALL"]
+        print(f"  {ek:9s}: 短债 {b_sh['cagr']:+.2f}%/{b_sh['sharpe']:.2f}/{b_sh['mdd']:.1f}% | 10Y债 {b_b100['cagr']:+.2f}%/{b_b100['sharpe']:.2f}/{b_b100['mdd']:.1f}% | +5%缓冲 {b_buf['cagr']:+.2f}%/{b_buf['sharpe']:.2f}/{b_buf['mdd']:.1f}% (T{b_buf['ann_turn']:.1f}x)")
 
 
 if __name__ == "__main__":

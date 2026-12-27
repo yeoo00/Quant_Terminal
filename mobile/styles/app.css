@@ -108,12 +108,13 @@ html, body {
 }
 .hdr-ver {
   font-size: 9.5px;
-  font-weight: 600;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  letter-spacing: 0.03em;
+  font-weight: 700;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  background: var(--gold-soft);
+  color: var(--gold);
+  border: 1px solid rgba(230, 184, 92, 0.28);
+  letter-spacing: 0.04em;
 }
 .hdr-sub {
   font-size: 10px;
@@ -692,9 +693,9 @@ body.in-market .mkt-header { display: flex; }
   color: var(--gold);
 }
 
-/* Overlay & Annotation Pills Row */
+/* Overlay & Annotation Pills Row (Collapsible in Market tab to maximize chart height!) */
 .anno-bar {
-  display: flex;
+  display: none;
   align-items: center;
   gap: 5px;
   padding: 5px 8px;
@@ -703,16 +704,20 @@ body.in-market .mkt-header { display: flex; }
   overflow-x: auto;
   scrollbar-width: none;
 }
+.anno-bar.open,
+#portCtrlStrip {
+  display: flex;
+}
 .anno-bar::-webkit-scrollbar { display: none; }
 .anno-chip {
   flex-shrink: 0;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
   border: 1px solid var(--border);
   background: transparent;
   color: var(--dim);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -1409,7 +1414,7 @@ canvas.port-dd-canvas { display: block; width: 100%; height: 92px; }
   transform: rotate(90deg) translateY(-100%);
 }
 .fs-topbar {
-  height: 38px;
+  height: 40px;
   flex-shrink: 0;
   padding: 0 10px;
   background: var(--surface);
@@ -1419,10 +1424,38 @@ canvas.port-dd-canvas { display: block; width: 100%; height: 92px; }
   justify-content: space-between;
   gap: 8px;
 }
+.fs-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  overflow-x: auto;
+  max-width: 64%;
+  scrollbar-width: none;
+}
+.fs-actions::-webkit-scrollbar { display: none; }
+.chip-btn.close-fs {
+  border-color: rgba(240, 68, 82, 0.35);
+  background: var(--up-soft);
+  color: var(--up);
+}
+.fs-cross-bar {
+  display: none;
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border-strong);
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+.fs-cross-bar.show { display: flex; }
 .fs-info {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   overflow-x: auto;
   scrollbar-width: none;
   font-size: 11.5px;
@@ -1453,6 +1486,7 @@ canvas.port-dd-canvas { display: block; width: 100%; height: 92px; }
   padding: 8px;
   font-size: 10.5px;
 }
+.fs-side.hidden { display: none; }
 .fs-kv {
   display: flex;
   justify-content: space-between;
@@ -1460,13 +1494,13 @@ canvas.port-dd-canvas { display: block; width: 100%; height: 92px; }
   border-bottom: 1px solid var(--border);
 }
 
-/* ==================== BOTTOM SHEET & DRAWER ==================== */
+/* ==================== BOTTOM SHEET & DRAWER (z-index > fsOverlay 500!) ==================== */
 .sheet-mask {
   display: none;
   position: fixed;
   inset: 0;
-  z-index: 300;
-  background: rgba(0, 0, 0, 0.62);
+  z-index: 650;
+  background: rgba(0, 0, 0, 0.64);
   align-items: flex-end;
   justify-content: center;
 }
@@ -1644,7 +1678,7 @@ canvas.port-dd-canvas { display: block; width: 100%; height: 92px; }
   left: 50%;
   bottom: calc(var(--tab-h) + var(--safe-b) + 16px);
   transform: translateX(-50%);
-  z-index: 700;
+  z-index: 750;
   max-width: 90vw;
   padding: 9px 14px;
   border-radius: 10px;
@@ -1657,6 +1691,135 @@ canvas.port-dd-canvas { display: block; width: 100%; height: 92px; }
   box-shadow: var(--shadow);
   display: none;
 }
+
+/* ==================== DUAL-ACCOUNT DYNAMIC REBALANCE CALCULATOR ==================== */
+.calc-entry-btn {
+  width: 100%;
+  margin-top: 10px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(230, 184, 92, 0.42);
+  background: linear-gradient(135deg, rgba(230, 184, 92, 0.16), rgba(59, 130, 246, 0.10));
+  color: var(--gold);
+  font-size: 12.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.calc-entry-btn:active { transform: scale(0.985); }
+.calc-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+.calc-mode-btn {
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.calc-mode-btn.active {
+  background: var(--surface-2);
+  color: var(--gold);
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+}
+.calc-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 11px;
+  margin-bottom: 9px;
+}
+.calc-box-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  margin-bottom: 8px;
+  color: var(--text);
+}
+.calc-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.calc-field label {
+  display: block;
+  font-size: 10px;
+  color: var(--sub);
+  margin-bottom: 3px;
+}
+.calc-field input {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  outline: none;
+}
+.calc-field input:focus { border-color: var(--accent); }
+.calc-drift-card {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  margin-bottom: 9px;
+  font-size: 11.5px;
+}
+.calc-drift-bar {
+  height: 7px;
+  border-radius: 99px;
+  overflow: hidden;
+  display: flex;
+  background: var(--surface-2);
+  margin: 7px 0 6px;
+}
+.calc-ticket {
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  padding: 9px 11px;
+  margin-bottom: 8px;
+}
+.calc-ticket-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 0;
+  border-top: 1px dashed var(--border);
+  font-size: 11.5px;
+  gap: 8px;
+}
+.calc-ticket-row:first-of-type { border-top: none; }
+.calc-act-pill {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.calc-act-pill.buy { background: var(--up-soft); color: var(--up); }
+.calc-act-pill.sell { background: var(--down-soft); color: var(--down); }
+.calc-act-pill.hold { background: var(--surface-2); color: var(--sub); }
 #loadingMask {
   position: fixed;
   inset: 0;

@@ -1,7 +1,7 @@
 {
   "name": "quant-terminal-mobile",
-  "version": "5.6.0",
-  "description": "跨市场量化决策终端 Pro v5.6 (Android & HarmonyOS 19年引擎 × 东财交互 × 黑金 Grok 版)",
+  "version": "5.7.0",
+  "description": "跨市场量化决策终端 Pro v5.7 (Android & HarmonyOS 十年国债引擎 × 双账户计算器 × 黑金 Grok 版)",
   "private": true,
   "scripts": {
     "build:web": "python3 scripts/build_mobile_web.py",
